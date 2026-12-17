@@ -1,0 +1,37 @@
+# Python Virtual Environments & Build Outputs
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+htmlcov/
+.coverage
+
+# Visual Index, Local Models & Sample PDFs
+.visgrep/
+models/
+*.bin
+*.sqlite
+*.onnx
+*.safetensors
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local Agent Workspace Files (Never Commit)
+AGENTS.md
+PLAN.md

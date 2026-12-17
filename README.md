@@ -1,0 +1,89 @@
+<div align="center">
+
+# 🔎 visgrep
+
+**Zero-OCR local visual grep for scanned PDFs, financial charts & slides — when `pdfgrep` returns 0 matches.**
+
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](./LICENSE)
+[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](https://www.python.org/)
+[![Index Footprint](https://img.shields.io/badge/1--bit%20Index-11.5KB%2Fpage-brightgreen.svg)](#architecture)
+[![Status](https://img.shields.io/badge/Status-Active%20Development-orange.svg)](#roadmap)
+
+English | [简体中文](./README_CN.md)
+
+</div>
+
+---
+
+## ✨ Why `visgrep`?
+
+Traditional PDF search tools (`pdfgrep`, OCR pipelines) break on **scanned contracts, embedded financial bar charts, multi-column academic figures, slide decks, and dense Chinese/English tables**. Existing visual retrieval wrappers (`byaldi`, heavy web API stacks) either went unmaintained or require multi-gigabyte cloud/GPU servers.
+
+| Tool | Zero-OCR Charts & Scans | `ripgrep`-Style Local CLI | Compact 1-bit Index (`11.5KB/page`) | Bilingual EN/ZH `<2B` Apache-2.0 Model | Patch-Level Visual Heatmap |
+|---|:---:|:---:|:---:|:---:|:---:|
+| `pdfgrep` / `ripgrep` | ❌ *(0 matches on scans & charts)* | ✅ | N/A | N/A | ❌ |
+| Classic OCR + Vector RAG | ⚠️ *(charts & complex tables break)* | ❌ *(heavy pipeline)* | ❌ | ⚠️ | ❌ |
+| Legacy ColVision Web Stacks | ✅ | ❌ *(API server / unmaintained)* | ⚠️ | ❌ *(EN-heavy or non-commercial weights)* | ⚠️ |
+| **`visgrep`** | **✅ Native Visual Patches** | **✅ `uvx visgrep`** | **✅ Bitwise Hamming MaxSim** | **✅ `colqwen35-nano-zh` (0.8B / 2B)** | **✅ Instant Red-Gold Overlay** |
+
+**`visgrep`** brings `ripgrep` simplicity to visual document retrieval: point it at a local folder of PDFs or slide decks, pack page embeddings into a tiny **1-bit binary index (~11.5 KB per page)**, and search charts, diagrams, or scanned pages completely offline — with an instant browser preview that highlights the exact matching chart region in a red-gold attention heatmap.
+
+---
+
+## 🚀 Quick Start
+
+> **Note:** `visgrep` is currently in active initial development (v0.1 scaffold). Watch or star the repository for the first PyPI release and companion Apache-2.0 weights.
+
+```bash
+# Planned zero-setup CLI workflow (once v0.1.0 is published)
+uvx visgrep search ./reports "Q3 gross margin drop bar chart" --preview
+
+# Build or incrementally update a compact 1-bit visual index (~11.5KB/page)
+uvx visgrep index ./papers --model joey-zhou/colqwen35-nano-zh-0.8b
+
+# Search scanned bilingual PDFs and output structured JSON hits
+uvx visgrep search ./contracts "违约金赔付比例条款" --top-k 5 --json
+
+# Open the zero-dependency local visual heatmap previewer
+uvx visgrep serve ./reports --port 8765
+```
+
+---
+
+## 🎯 Planned Features
+
+- **Zero-OCR Visual Understanding**: Directly embeds rendered PDF/PPT page images into late-interaction multi-vector patches — charts, tables, stamps, formulas, and scans work out of the box.
+- **11.5 KB/Page 1-bit Binary Index**: Bit-packed binary quantization turns 1,000 pages into ~11.5 MB on disk, enabling sub-second Hamming (`XOR + popcount`) MaxSim scoring even on CPU laptops.
+- **Commercial-Safe Bilingual `<2B` Companion Model**: Powered by Apache-2.0 visual encoders (`Qwen3.5-0.8B` / `2B` & companion distilled weights `joey-zhou/colqwen35-nano-zh`) — strong on both English and dense Chinese charts/tables with zero non-commercial license traps.
+- **Red-Gold Visual Patch Heatmap**: Click any CLI hit or open `--preview` to see the exact PDF page with a crisp red-gold similarity heatmap illuminating the matching bar chart, table cell, or diagram.
+- **100% Offline & Private**: Financial reports, legal contracts, and proprietary slides never leave your machine.
+
+---
+
+## 🏗️ Architecture
+
+```mermaid
+flowchart LR
+    A["Local PDF / PPTX Folder"] -->|"PyPDFium2 Page Render\n(Zero OCR)"| B["Visual Multi-Vector Encoder\n(Apache-2.0 <2B VLM)"]
+    B -->|"1-bit Binary Quantization\n(~11.5 KB / page)"| C["Compact Local Index\n(.visgrep/index.bin + SQLite)"]
+    Q["User Natural Language Query\n(EN / ZH)"] -->|"Query Token Embeddings"| D["Bitwise Hamming MaxSim\n(Optional Rust Native Accelerator)"]
+    C --> D
+    D -->|"Top-K Ranked Pages +\nPer-Patch Similarity Grid"| E["CLI Results + Zero-Dep HTML/Canvas\nRed-Gold Heatmap Preview"]
+```
+
+See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for the full 1-bit bit-packing layout, MaxSim scoring math, and heatmap projection pipeline.
+
+---
+
+## 🗺️ Roadmap
+
+- [x] **M0**: PEP 621 Python package scaffold (`visgrep`), CLI contract, and visual retrieval architecture specification
+- [ ] **M1**: Incremental PDF page renderer + Apache-2.0 visual encoder runner + 1-bit binary index (`11.5KB/page`) + fast Hamming MaxSim search
+- [ ] **M2**: Patch-level similarity projection + zero-dependency local HTML/Canvas red-gold heatmap previewer (`visgrep serve` / `--preview`)
+- [ ] **M3**: Companion Apache-2.0 bilingual model `joey-zhou/colqwen35-nano-zh` (0.8B / 2B) integration, optional Rust Hamming extension, and interactive HuggingFace Space demo
+
+---
+
+## 📄 License
+
+[Apache License 2.0](./LICENSE) © 2026 JoeyZhou

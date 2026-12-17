@@ -1,0 +1,52 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "visgrep"
+version = "0.1.0"
+description = "Zero-OCR local visual grep for scanned PDFs, financial charts & slides with 11.5KB/page 1-bit indexing."
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.11"
+authors = [{ name = "JoeyZhou" }]
+keywords = [
+  "pdf",
+  "visual-search",
+  "zero-ocr",
+  "document-retrieval",
+  "colvision",
+  "cli",
+  "rag",
+  "heatmap",
+]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: Apache Software License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Utilities",
+]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8.3.0", "ruff>=0.9.0"]
+
+[project.scripts]
+visgrep = "visgrep.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/joey-zhou/visgrep"
+Repository = "https://github.com/joey-zhou/visgrep"
+Issues = "https://github.com/joey-zhou/visgrep/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/visgrep"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
