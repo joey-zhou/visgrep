@@ -3,10 +3,38 @@
 from __future__ import annotations
 
 import argparse
+import json
+import sys
+import time
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Sequence
 
 from visgrep import __version__
+from visgrep.encoder import DEFAULT_MODEL_ID, LicenseViolationError, VisualEncoder
+from visgrep.preview import PreviewServer, serialize_search_response
+from visgrep.render import (
+    DEFAULT_PATCH_BUDGET,
+    discover_pdfs,
+    plan_incremental_changes,
+    render_pdf_pages,
+    resolve_target_root,
+)
+from visgrep.search import search_index
+from visgrep.store import BinaryIndexStore, pack_binary
+
+
+def _supports_color() -> bool:
+    return sys.stdout.isatty()
+
+
+def _fmt_bytes(num_bytes: float) -> str:
+    if num_bytes < 1024:
+        return f"{num_bytes:.0f} B"
+    if num_bytes < 1024**2:
+        return f"{num_bytes / 1024:.1f} KB"
+    if num_bytes < 1024**3:
+        return f"{num_bytes / (1024**2):.2f} MB"
+    return f"{num_bytes / (1024**3):.2f} GB"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -33,8 +61,25 @@ def build_parser() -> argparse.ArgumentParser:
     index_cmd.add_argument("target", type=Path, help="PDF file or directory to index.")
     index_cmd.add_argument(
         "--model",
-        default="joey-zhou/colqwen35-nano-zh-0.8b",
+        default=DEFAULT_MODEL_ID,
         help="Apache-2.0 visual retrieval model ID or local path.",
+    )
+    index_cmd.add_argument(
+        "--device",
+        default="auto",
+        help="Compute device: auto, cuda, mps, or cpu.",
+    )
+    index_cmd.add_argument(
+        "--batch-size",
+        type=int,
+        default=None,
+        help="Override page encoding batch size.",
+    )
+    index_cmd.add_argument(
+        "--patch-budget",
+        type=int,
+        default=DEFAULT_PATCH_BUDGET,
+        help="Max visual patches per page (~720 => ~11.5 KB/page).",
     )
 
     search_cmd = subparsers.add_parser(
@@ -50,6 +95,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="Open zero-dependency browser red-gold heatmap preview.",
     )
     search_cmd.add_argument("--json", action="store_true", help="Emit JSON output.")
+    search_cmd.add_argument(
+        "--model",
+        default=None,
+        help="Override query encoder model ID (defaults to index metadata).",
+    )
+    search_cmd.add_argument(
+        "--device",
+        default="auto",
+        help="Compute device: auto, cuda, mps, or cpu.",
+    )
+    search_cmd.add_argument(
+        "--port",
+        type=int,
+        default=0,
+        help="Loopback port for --preview (0 picks a free ephemeral port).",
+    )
 
     serve_cmd = subparsers.add_parser(
         "serve",
@@ -57,14 +118,242 @@ def build_parser() -> argparse.ArgumentParser:
     )
     serve_cmd.add_argument("target", type=Path, help="Indexed PDF file or directory.")
     serve_cmd.add_argument("--port", type=int, default=8765, help="Loopback port (127.0.0.1).")
+    serve_cmd.add_argument(
+        "--model",
+        default=None,
+        help="Override query encoder model ID (defaults to index metadata).",
+    )
+    serve_cmd.add_argument(
+        "--device",
+        default="auto",
+        help="Compute device: auto, cuda, mps, or cpu.",
+    )
+    serve_cmd.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="Do not automatically open the system browser.",
+    )
 
     info_cmd = subparsers.add_parser(
         "info",
         help="Inspect local .visgrep index stats and footprint.",
     )
     info_cmd.add_argument("target", type=Path, nargs="?", default=Path("."), help="Target path.")
+    info_cmd.add_argument("--json", action="store_true", help="Emit JSON output.")
 
     return parser
+
+
+def _cmd_index(args: argparse.Namespace) -> int:
+    t0 = time.perf_counter()
+    root, pdfs = discover_pdfs(args.target)
+    encoder = VisualEncoder(
+        model_id=args.model,
+        patch_budget=args.patch_budget,
+        device=args.device,
+        batch_size=args.batch_size,
+    )
+
+    with BinaryIndexStore(root).open(create=True) as store:
+        existing_meta = store.get_meta()
+        existing_model = existing_meta.get("model_id", "")
+        if existing_model and existing_model != args.model:
+            # Model changed: drop stale binary vectors so all pages share one embedding space.
+            for rel in list(store.indexed_files()):
+                store.mark_file_deleted(rel)
+            store.compact()
+
+        store.set_meta(
+            model_id=args.model,
+            dim=encoder.dim,
+            patch_budget=args.patch_budget,
+        )
+        plan = plan_incremental_changes(root, pdfs, store.indexed_files())
+
+        if not plan.has_changes:
+            stats = store.stats()
+            print(
+                f"[visgrep] Up to date: {stats.num_files} files, {stats.num_pages} pages "
+                f"({_fmt_bytes(stats.binary_bytes)}, {_fmt_bytes(stats.bytes_per_page)}/page)."
+            )
+            return 0
+
+        for rel in plan.deleted:
+            store.mark_file_deleted(rel)
+
+        encoded_pages_count = 0
+        for entry in plan.to_index:
+            rendered = list(render_pdf_pages(entry.abs_path, patch_budget=args.patch_budget))
+            if not rendered:
+                continue
+            encoded = encoder.encode_images([p.image for p in rendered])
+            packed_rows = [
+                (r.page_num, e.grid_h, e.grid_w, pack_binary(e.embeddings))
+                for r, e in zip(rendered, encoded, strict=True)
+            ]
+            encoded_pages_count += store.upsert_file_pages(
+                entry.rel_path,
+                entry.sha256,
+                packed_rows,
+            )
+
+        reclaimed = 0
+        if plan.deleted or plan.modified:
+            reclaimed = store.compact()
+
+        stats = store.stats()
+
+    elapsed = time.perf_counter() - t0
+    print(
+        f"[visgrep] Indexed +{len(plan.added)} ~{len(plan.modified)} -{len(plan.deleted)} "
+        f"({len(plan.unchanged)} unchanged) · {encoded_pages_count} pages encoded in {elapsed:.2f}s"
+    )
+    print(
+        f"[visgrep] Runtime: {encoder.runtime.reason} (batch={encoder.runtime.batch_size}) · "
+        f"Footprint: {_fmt_bytes(stats.binary_bytes)} ({_fmt_bytes(stats.bytes_per_page)}/page, "
+        f"{stats.compression_ratio:.1f}x vs FP32)"
+        + (f" · compacted {_fmt_bytes(reclaimed)}" if reclaimed else "")
+    )
+    return 0
+
+
+def _print_hits_terminal(response, elapsed_s: float) -> None:
+    color = _supports_color()
+    c_file = "\033[1;36m" if color else ""
+    c_page = "\033[1;33m" if color else ""
+    c_score = "\033[32m" if color else ""
+    c_dim = "\033[2m" if color else ""
+    c_rst = "\033[0m" if color else ""
+
+    if not response.hits:
+        print("[visgrep] 0 matches (index is empty).")
+        return
+
+    for hit in response.hits:
+        print(
+            f"{c_file}{hit.page.rel_path}{c_rst}:{c_page}p{hit.page.page_num}{c_rst}  "
+            f"{c_score}score={hit.score:.1f}{c_rst}  "
+            f"{c_dim}[{elapsed_s:.2f}s]{c_rst}"
+        )
+
+
+def _cmd_search(args: argparse.Namespace) -> int:
+    root = resolve_target_root(args.target)
+    with BinaryIndexStore(root).open(create=False) as store:
+        model_id = args.model or store.model_id or DEFAULT_MODEL_ID
+        encoder = VisualEncoder(model_id=model_id, dim=store.dim, device=args.device)
+        query_vecs = encoder.encode_query(args.query)
+        response = search_index(store, query_vecs, top_k=args.top_k)
+
+    if args.json:
+        payload = serialize_search_response(args.query, model_id, response, include_grid=False)
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        _print_hits_terminal(response, response.elapsed_ms / 1000.0)
+
+    if args.preview:
+        preview_state = serialize_search_response(
+            args.query,
+            model_id,
+            response,
+            include_grid=True,
+        )
+
+        def live_search(new_query: str, k: int) -> dict:
+            q_vecs = encoder.encode_query(new_query)
+            with BinaryIndexStore(root).open(create=False) as st:
+                res = search_index(st, q_vecs, top_k=k)
+            return serialize_search_response(new_query, model_id, res, include_grid=True)
+
+        server = PreviewServer(
+            root,
+            initial_state=preview_state,
+            search_fn=live_search,
+            port=args.port,
+        )
+        print(f"[visgrep] Heatmap preview: {server.url} (Ctrl+C to stop)")
+        server.serve_forever(open_browser=True)
+
+    return 0
+
+
+def _cmd_serve(args: argparse.Namespace) -> int:
+    root = resolve_target_root(args.target)
+    with BinaryIndexStore(root).open(create=False) as store:
+        stats = store.stats()
+        model_id = args.model or store.model_id or DEFAULT_MODEL_ID
+        dim = store.dim
+
+    encoder = VisualEncoder(model_id=model_id, dim=dim, device=args.device)
+    initial_state = {
+        "query": "",
+        "model_id": model_id,
+        "total_pages": stats.num_pages,
+        "elapsed_ms": 0.0,
+        "hits": [],
+    }
+
+    def live_search(new_query: str, k: int) -> dict:
+        q_vecs = encoder.encode_query(new_query)
+        with BinaryIndexStore(root).open(create=False) as st:
+            res = search_index(st, q_vecs, top_k=k)
+        return serialize_search_response(new_query, model_id, res, include_grid=True)
+
+    server = PreviewServer(
+        root,
+        initial_state=initial_state,
+        search_fn=live_search,
+        port=args.port,
+    )
+    print(
+        f"[visgrep] Serving visual heatmap UI for {stats.num_pages} pages on {server.url} "
+        f"(Ctrl+C to stop)"
+    )
+    server.serve_forever(open_browser=not args.no_browser)
+    return 0
+
+
+def _cmd_info(args: argparse.Namespace) -> int:
+    root = resolve_target_root(args.target)
+    with BinaryIndexStore(root).open(create=False) as store:
+        stats = store.stats()
+
+    if args.json:
+        payload = {
+            "index_dir": str(stats.index_dir),
+            "model_id": stats.model_id,
+            "dim": stats.dim,
+            "patch_budget": stats.patch_budget,
+            "num_files": stats.num_files,
+            "num_pages": stats.num_pages,
+            "total_patches": stats.total_patches,
+            "binary_bytes": stats.binary_bytes,
+            "sqlite_bytes": stats.sqlite_bytes,
+            "dead_bytes": stats.dead_bytes,
+            "bytes_per_page": round(stats.bytes_per_page, 1),
+            "fp32_equivalent_bytes": stats.fp32_equivalent_bytes,
+            "compression_ratio": round(stats.compression_ratio, 2),
+        }
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return 0
+
+    print(f"Index dir : {stats.index_dir}")
+    print(f"Model     : {stats.model_id} (dim={stats.dim}, 1-bit)")
+    print(
+        f"Documents : {stats.num_files} files, {stats.num_pages} pages "
+        f"({stats.total_patches} patches)"
+    )
+    print(
+        f"Footprint : {_fmt_bytes(stats.binary_bytes)} binary "
+        f"({_fmt_bytes(stats.bytes_per_page)}/page) + {_fmt_bytes(stats.sqlite_bytes)} sqlite"
+    )
+    print(
+        f"Savings   : {stats.compression_ratio:.1f}x smaller than FP32 "
+        f"({_fmt_bytes(stats.fp32_equivalent_bytes)})"
+    )
+    if stats.dead_bytes:
+        print(f"Dead space: {_fmt_bytes(stats.dead_bytes)} (will compact on next update)")
+    return 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -75,24 +364,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.print_help()
         return 0
 
-    if args.command == "index":
-        print(f"[visgrep] Indexing target={args.target} with model={args.model} (M1 engine pending).")
-        return 0
-    if args.command == "search":
-        print(
-            f"[visgrep] Visual search query={args.query!r} in target={args.target} "
-            f"(top_k={args.top_k}, preview={args.preview}) (M1–M2 engine pending)."
-        )
-        return 0
-    if args.command == "serve":
-        print(
-            f"[visgrep] Local heatmap preview server for {args.target} "
-            f"on http://127.0.0.1:{args.port} (M2 UI pending)."
-        )
-        return 0
-    if args.command == "info":
-        print(f"[visgrep] Index stats for {args.target} (M1 store pending).")
-        return 0
+    try:
+        if args.command == "index":
+            return _cmd_index(args)
+        if args.command == "search":
+            return _cmd_search(args)
+        if args.command == "serve":
+            return _cmd_serve(args)
+        if args.command == "info":
+            return _cmd_info(args)
+    except (FileNotFoundError, ValueError, LicenseViolationError) as exc:
+        print(f"[visgrep] Error: {exc}", file=sys.stderr)
+        return 2
 
     parser.print_help()
     return 1
