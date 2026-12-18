@@ -32,20 +32,23 @@
 
 ## 🚀 快速开始
 
-> **当前状态**：项目正处于 v0.1 早期架构与核心检索引擎开发中，欢迎 Star / Watch 追踪首个 PyPI 发布及配套纯 Apache-2.0 中英视觉小模型。
+> **当前状态（v0.1.0）**：M1–M2 核心检索引擎（1-bit 二值索引、纯 CPU 29 ms 汉明 MaxSim 与零依赖暗黑红金热力图预览台）已可直接使用 Apache-2.0 模型（如 `Qwen/Qwen3.5-0.8B` / `Qwen/Qwen3-VL-2B-Instruct`）开箱运行；配套蒸馏小模型 `joey-zhou/colqwen35-nano-zh` 将在 M3 发布。
 
 ```bash
-# 规划中的零安装 CLI 体验（v0.1.0 发布后）
-uvx visgrep search ./reports "毛利率下滑柱状图" --preview
+# 通过 uv 直接从 GitHub 安装运行（或 clone 后执行 uv sync）
+uvx --from git+https://github.com/joey-zhou/visgrep visgrep index ./reports --model Qwen/Qwen3.5-0.8B
 
-# 为本地 PDF/论文目录建立或增量更新 1-bit 视觉索引（~11.5KB/页）
-uvx visgrep index ./papers --model joey-zhou/colqwen35-nano-zh-0.8b
+# 检索扫描 PDF 并直接弹出浏览器红金热力图预览
+visgrep search ./reports "毛利率下滑柱状图" --preview
 
 # 检索扫描版中英双语合同并输出结构化 JSON 结果
-uvx visgrep search ./contracts "违约金赔付比例条款" --top-k 5 --json
+visgrep search ./contracts "违约金赔付比例条款" --top-k 5 --json
 
-# 启动零依赖本地浏览器红金热力图交互预览台
-uvx visgrep serve ./reports --port 8765
+# 启动零依赖本地浏览器红金热力图交互预览台（支持 Heatmap / Split 分屏对比）
+visgrep serve ./reports --port 8765
+
+# 查看本地 1-bit 索引占用体积与相对 FP32 的 32× 压缩比
+visgrep info ./reports
 ```
 
 ---
@@ -78,8 +81,8 @@ flowchart LR
 ## 🗺️ 路线图
 
 - [x] **M0**：标准 PEP 621 Python 包骨架（`visgrep`）、CLI 契约与视觉检索架构规范
-- [ ] **M1**：增量 PDF 页面渲染 + Apache-2.0 视觉编码器运行器 + 1-bit 二值索引（`11.5KB/页`）+ 快速汉明 MaxSim 检索
-- [ ] **M2**：Patch 级相似度空间投影 + 零依赖本地 HTML/Canvas 红金热力图预览器（`visgrep serve` / `--preview`）
+- [x] **M1**：增量 PDF 页面渲染 + Apache-2.0 视觉编码器运行器 + 1-bit 二值索引（`~11KB/页`，32× 压缩）+ 快速汉明 MaxSim 检索（纯 CPU 1,000 页约 `29 ms`）
+- [x] **M2**：聚焦式 Patch 相似度投影 + 零依赖本地 HTML5 Canvas 暗黑红金热力图预览工作台（支持缩略图导航、`Heatmap / Split / Original` 分屏对比、`visgrep serve` / `--preview`）
 - [ ] **M3**：集成配套 Apache-2.0 双语模型 `joey-zhou/colqwen35-nano-zh`（0.8B / 2B）、可选 Rust 汉明检索加速扩展及免费 HuggingFace Space 在线体验页
 
 ---

@@ -1,0 +1,1002 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>visgrep — Visual Document Search</title>
+<style>
+  :root {
+    --bg: #090a0d;
+    --surface: #111318;
+    --surface-2: #171a22;
+    --surface-hover: #1c202a;
+    --border: rgba(255, 255, 255, 0.08);
+    --border-strong: rgba(255, 255, 255, 0.14);
+    --text: #f3f4f6;
+    --text-2: #a1a8b8;
+    --text-3: #6b7280;
+    --amber: #f59e0b;
+    --amber-soft: rgba(245, 158, 11, 0.14);
+    --amber-glow: rgba(245, 158, 11, 0.35);
+    --crimson: #ef4444;
+    --radius: 10px;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", "PingFang SC",
+                 "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+  body {
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Top Command Bar */
+  header {
+    height: 58px;
+    padding: 0 18px;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    background: rgba(17, 19, 24, 0.92);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+    z-index: 20;
+    flex-shrink: 0;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    flex-shrink: 0;
+    user-select: none;
+  }
+  .brand-mark {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: linear-gradient(135deg, #f59e0b 0%, #ea580c 55%, #dc2626 100%);
+    display: grid;
+    place-items: center;
+    box-shadow: 0 0 18px rgba(245, 158, 11, 0.28);
+  }
+  .brand-name {
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--text);
+  }
+  .brand-tag {
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    padding: 2px 6px;
+    border-radius: 999px;
+    background: var(--amber-soft);
+    color: #fbbf24;
+    border: 1px solid rgba(245, 158, 11, 0.26);
+  }
+
+  /* Search Input */
+  .search-form {
+    display: flex;
+    align-items: center;
+    flex: 1;
+    max-width: 560px;
+    position: relative;
+  }
+  .search-icon {
+    position: absolute;
+    left: 12px;
+    color: var(--text-3);
+    pointer-events: none;
+    display: flex;
+  }
+  .search-form input {
+    width: 100%;
+    height: 36px;
+    padding: 0 92px 0 36px;
+    background: #0b0d12;
+    color: var(--text);
+    border: 1px solid var(--border-strong);
+    border-radius: 9px;
+    font-size: 13.5px;
+    outline: none;
+    transition: border-color 0.15s, box-shadow 0.15s;
+  }
+  .search-form input:focus {
+    border-color: rgba(245, 158, 11, 0.65);
+    box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.12);
+  }
+  .search-form input::placeholder { color: var(--text-3); }
+  .search-submit {
+    position: absolute;
+    right: 5px;
+    height: 26px;
+    padding: 0 11px;
+    border: none;
+    border-radius: 6px;
+    background: linear-gradient(135deg, #f59e0b, #ea580c);
+    color: #0b0c10;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: opacity 0.15s, transform 0.1s;
+  }
+  .search-submit:hover { opacity: 0.92; }
+  .search-submit:active { transform: scale(0.98); }
+  .search-submit:disabled {
+    background: var(--surface-2);
+    color: var(--text-3);
+    cursor: not-allowed;
+  }
+
+  /* Toolbar Controls */
+  .toolbar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-left: auto;
+    flex-shrink: 0;
+  }
+  .segmented {
+    display: inline-flex;
+    padding: 3px;
+    background: #0b0d12;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    gap: 2px;
+  }
+  .seg-btn {
+    border: none;
+    background: transparent;
+    color: var(--text-2);
+    font-size: 12px;
+    font-weight: 500;
+    padding: 5px 11px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .seg-btn:hover { color: var(--text); }
+  .seg-btn.active {
+    background: var(--surface-2);
+    color: #fde68a;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4), inset 0 0 0 1px rgba(245, 158, 11, 0.3);
+  }
+
+  .slider-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 10px;
+    height: 32px;
+    background: #0b0d12;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+  }
+  .slider-label {
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--text-2);
+    white-space: nowrap;
+  }
+  .slider-val {
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+    color: #fbbf24;
+    width: 32px;
+    text-align: right;
+  }
+  input[type="range"].clean-range {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 82px;
+    height: 4px;
+    border-radius: 999px;
+    background: linear-gradient(90deg, rgba(245, 158, 11, 0.25), #f59e0b);
+    outline: none;
+    cursor: pointer;
+  }
+  input[type="range"].clean-range::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    background: #fbbf24;
+    border: 2px solid #111318;
+    box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.65), 0 2px 6px rgba(0, 0, 0, 0.6);
+  }
+  input[type="range"].clean-range::-moz-range-thumb {
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    background: #fbbf24;
+    border: 2px solid #111318;
+  }
+
+  .zoom-btn {
+    height: 32px;
+    padding: 0 10px;
+    background: #0b0d12;
+    color: var(--text-2);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .zoom-btn:hover { color: var(--text); border-color: var(--border-strong); }
+  .zoom-btn.active { color: var(--text); border-color: rgba(245, 158, 11, 0.4); }
+
+  /* Main Split Workspace */
+  main {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+  }
+
+  /* Left Thumbnail Hit List */
+  aside {
+    width: 328px;
+    flex-shrink: 0;
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .aside-head {
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .stat-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--text-2);
+    font-variant-numeric: tabular-nums;
+  }
+  .latency-pill {
+    font-size: 11px;
+    font-weight: 600;
+    color: #34d399;
+    background: rgba(16, 185, 129, 0.12);
+    border: 1px solid rgba(16, 185, 129, 0.25);
+    padding: 1px 7px;
+    border-radius: 999px;
+  }
+  .model-row {
+    font-size: 11px;
+    color: var(--text-3);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .hit-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .hit-list::-webkit-scrollbar { width: 6px; }
+  .hit-list::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.12);
+    border-radius: 999px;
+  }
+
+  .hit-card {
+    display: flex;
+    gap: 11px;
+    padding: 9px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.02);
+    border: 1px solid transparent;
+    cursor: pointer;
+    transition: background 0.14s, border-color 0.14s, transform 0.1s;
+  }
+  .hit-card:hover {
+    background: var(--surface-hover);
+    border-color: var(--border);
+  }
+  .hit-card.selected {
+    background: linear-gradient(135deg, rgba(245, 158, 11, 0.11), rgba(239, 68, 68, 0.05));
+    border-color: rgba(245, 158, 11, 0.42);
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
+  }
+  .thumb-wrap {
+    position: relative;
+    width: 56px;
+    height: 76px;
+    border-radius: 6px;
+    overflow: hidden;
+    background: #1d212b;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    flex-shrink: 0;
+  }
+  .thumb-wrap img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .rank-badge {
+    position: absolute;
+    top: 4px;
+    left: 4px;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: rgba(9, 10, 13, 0.84);
+    color: var(--text);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    font-variant-numeric: tabular-nums;
+  }
+  .hit-card.selected .rank-badge {
+    background: #f59e0b;
+    color: #090a0d;
+    border-color: #fbbf24;
+  }
+  .hit-body {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 1px 0;
+  }
+  .hit-title {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .hit-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11.5px;
+    color: var(--text-2);
+    margin-top: 3px;
+  }
+  .page-tag {
+    color: #d1d5db;
+    font-weight: 500;
+  }
+  .score-num {
+    color: #fbbf24;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .score-bar-track {
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.07);
+    overflow: hidden;
+    margin-top: 8px;
+  }
+  .score-bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #dc2626, #f59e0b, #fde047);
+  }
+
+  .aside-foot {
+    padding: 9px 14px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--text-3);
+  }
+  .kbd {
+    display: inline-block;
+    padding: 1px 5px;
+    font-size: 10px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: var(--text-2);
+    background: #1a1d26;
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+  }
+
+  /* Right Stage */
+  .stage {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    background-color: var(--bg);
+    background-image:
+      radial-gradient(circle at 50% 0%, rgba(245, 158, 11, 0.07), transparent 55%),
+      radial-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px);
+    background-size: 100% 100%, 22px 22px;
+    position: relative;
+    overflow: hidden;
+  }
+  .stage-bar {
+    height: 40px;
+    padding: 0 22px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--text-2);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+    flex-shrink: 0;
+  }
+  .stage-file {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 500;
+    color: var(--text);
+  }
+  .stage-file .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--amber);
+    box-shadow: 0 0 8px var(--amber);
+  }
+  .stage-metrics {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-2);
+  }
+  .legend {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--text-3);
+  }
+  .legend-grad {
+    width: 54px;
+    height: 6px;
+    border-radius: 999px;
+    background: linear-gradient(90deg, rgba(185, 28, 28, 0.25), #dc2626, #f97316, #fde047);
+  }
+
+  .viewport {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 18px 24px 22px;
+  }
+  .viewport.actual-size {
+    align-items: flex-start;
+  }
+
+  .canvas-frame {
+    position: relative;
+    display: inline-block;
+    border-radius: 8px;
+    overflow: hidden;
+    background: #ffffff;
+    box-shadow:
+      0 22px 60px rgba(0, 0, 0, 0.68),
+      0 0 0 1px rgba(255, 255, 255, 0.14);
+    user-select: none;
+  }
+  .canvas-frame canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  #heatCanvas {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  #focusCanvas {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+
+  /* Split Comparison Handle */
+  .split-handle {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: #fbbf24;
+    box-shadow: 0 0 12px rgba(245, 158, 11, 0.85);
+    cursor: ew-resize;
+    display: none;
+    z-index: 5;
+  }
+  .split-knob {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: #111318;
+    border: 2px solid #fbbf24;
+    color: #fde68a;
+    display: grid;
+    place-items: center;
+    font-size: 11px;
+    font-weight: 700;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.65);
+  }
+  .split-tag {
+    position: absolute;
+    top: 12px;
+    padding: 3px 8px;
+    font-size: 10.5px;
+    font-weight: 600;
+    border-radius: 6px;
+    background: rgba(9, 10, 13, 0.78);
+    color: #e5e7eb;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    pointer-events: none;
+    display: none;
+    z-index: 4;
+  }
+  .split-tag.left { left: 12px; }
+  .split-tag.right { right: 12px; color: #fde68a; border-color: rgba(245, 158, 11, 0.35); }
+
+  .empty {
+    text-align: center;
+    color: var(--text-2);
+    max-width: 340px;
+  }
+  .empty h3 {
+    margin: 0 0 8px;
+    font-size: 15px;
+    color: var(--text);
+  }
+  .empty p {
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.55;
+    color: var(--text-3);
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <div class="brand-mark" aria-hidden="true">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#090a0d" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="11" cy="11" r="7"></circle>
+        <line x1="20" y1="20" x2="16.2" y2="16.2"></line>
+      </svg>
+    </div>
+    <span class="brand-name">visgrep</span>
+    <span class="brand-tag">1-bit Visual</span>
+  </div>
+
+  <form class="search-form" id="searchForm">
+    <span class="search-icon" aria-hidden="true">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+        <circle cx="11" cy="11" r="7"></circle>
+        <line x1="20" y1="20" x2="16.5" y2="16.5"></line>
+      </svg>
+    </span>
+    <input id="queryInput" type="text" placeholder="Search scanned charts, tables, diagrams (EN / ZH)..." />
+    <button type="submit" class="search-submit" id="searchBtn">Search</button>
+  </form>
+
+  <div class="toolbar">
+    <div class="segmented" role="group" aria-label="Overlay Mode">
+      <button type="button" class="seg-btn active" data-mode="heatmap" id="modeHeatmap">Heatmap</button>
+      <button type="button" class="seg-btn" data-mode="split" id="modeSplit">Split</button>
+      <button type="button" class="seg-btn" data-mode="original" id="modeOriginal">Original</button>
+    </div>
+
+    <div class="slider-group">
+      <span class="slider-label">Intensity</span>
+      <input id="opacitySlider" class="clean-range" type="range" min="15" max="100" value="72" />
+      <span class="slider-val" id="opacityVal">72%</span>
+    </div>
+
+    <button type="button" class="zoom-btn active" id="zoomToggle" title="Toggle Fit Page / 100%">Fit Page</button>
+  </div>
+</header>
+
+<main>
+  <aside>
+    <div class="aside-head">
+      <div class="stat-row">
+        <span id="metaSummary">Loading index...</span>
+        <span class="latency-pill" id="latencyPill">0 ms</span>
+      </div>
+      <div class="model-row" id="modelRow">Apache-2.0 Visual Encoder</div>
+    </div>
+    <div class="hit-list" id="hitList"></div>
+    <div class="aside-foot">
+      <span><span class="kbd">↑</span> <span class="kbd">↓</span> Navigate</span>
+      <span><span class="kbd">H</span> Heat &nbsp; <span class="kbd">S</span> Split</span>
+    </div>
+  </aside>
+
+  <section class="stage">
+    <div class="stage-bar" id="stageBar" style="display:none;">
+      <div class="stage-file">
+        <span class="dot"></span>
+        <span id="activeFileName">—</span>
+      </div>
+      <div class="stage-metrics">
+        <span id="activeGridInfo">Grid —</span>
+        <span id="activeScoreInfo">MaxSim —</span>
+        <div class="legend">
+          <span>Low</span>
+          <span class="legend-grad"></span>
+          <span>Peak</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="viewport" id="viewport">
+      <div class="canvas-frame" id="canvasFrame" style="display:none;">
+        <canvas id="pageCanvas"></canvas>
+        <canvas id="heatCanvas"></canvas>
+        <canvas id="focusCanvas"></canvas>
+        <div class="split-tag left" id="splitTagLeft">Original</div>
+        <div class="split-tag right" id="splitTagRight">Visual Focus</div>
+        <div class="split-handle" id="splitHandle">
+          <div class="split-knob">⇄</div>
+        </div>
+      </div>
+      <div class="empty" id="emptyState">
+        <h3>Zero-OCR Visual Search</h3>
+        <p>Select a matched page on the left or run a natural-language query above to highlight matching charts and diagrams.</p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+let state = { query: "", model_id: "", hits: [], total_pages: 0, elapsed_ms: 0, searchable: false };
+let selectedIndex = 0;
+let viewMode = "heatmap"; // "heatmap" | "split" | "original"
+let heatOpacity = 0.72;
+let fitToScreen = true;
+let splitRatio = 0.5;
+let currentImgSize = { w: 0, h: 0 };
+
+const queryInput = document.getElementById("queryInput");
+const searchBtn = document.getElementById("searchBtn");
+const metaSummary = document.getElementById("metaSummary");
+const latencyPill = document.getElementById("latencyPill");
+const modelRow = document.getElementById("modelRow");
+const hitList = document.getElementById("hitList");
+const stageBar = document.getElementById("stageBar");
+const activeFileName = document.getElementById("activeFileName");
+const activeGridInfo = document.getElementById("activeGridInfo");
+const activeScoreInfo = document.getElementById("activeScoreInfo");
+const viewport = document.getElementById("viewport");
+const canvasFrame = document.getElementById("canvasFrame");
+const emptyState = document.getElementById("emptyState");
+const pageCanvas = document.getElementById("pageCanvas");
+const heatCanvas = document.getElementById("heatCanvas");
+const focusCanvas = document.getElementById("focusCanvas");
+const opacitySlider = document.getElementById("opacitySlider");
+const opacityVal = document.getElementById("opacityVal");
+const zoomToggle = document.getElementById("zoomToggle");
+const splitHandle = document.getElementById("splitHandle");
+const splitTagLeft = document.getElementById("splitTagLeft");
+const splitTagRight = document.getElementById("splitTagRight");
+const modeButtons = document.querySelectorAll(".seg-btn");
+
+function shortModelName(id) {
+  if (!id) return "Apache-2.0 Visual Encoder";
+  const norm = id.replace(/\\/g, "/");
+  const parts = norm.split("/").filter(Boolean);
+  return parts.length >= 2 ? parts.slice(-2).join("/") : parts[0];
+}
+
+// Focused Red-Gold palette: transparent below 0.12 so clean paper stays crisp white.
+function redGoldColor(v) {
+  if (v <= 0.12) return [0, 0, 0, 0];
+  const t = Math.min(1, (v - 0.12) / 0.88);
+  let r, g, b;
+  if (t < 0.42) {
+    const k = t / 0.42;
+    r = Math.round(165 + 75 * k);
+    g = Math.round(22 + 44 * k);
+    b = Math.round(24 + 8 * k);
+  } else if (t < 0.78) {
+    const k = (t - 0.42) / 0.36;
+    r = 248;
+    g = Math.round(66 + 114 * k);
+    b = Math.round(32 * (1 - k));
+  } else {
+    const k = (t - 0.78) / 0.22;
+    r = 255;
+    g = Math.round(180 + 68 * k);
+    b = Math.round(12 + 120 * k);
+  }
+  const alpha = Math.round(255 * Math.pow(t, 0.92) * heatOpacity);
+  return [r, g, b, alpha];
+}
+
+function applyFrameSize() {
+  if (!currentImgSize.w || !currentImgSize.h) return;
+  if (fitToScreen) {
+    viewport.classList.remove("actual-size");
+    const availW = Math.max(240, viewport.clientWidth - 48);
+    const availH = Math.max(240, viewport.clientHeight - 40);
+    const scale = Math.min(availW / currentImgSize.w, availH / currentImgSize.h, 1.0);
+    canvasFrame.style.width = Math.round(currentImgSize.w * scale) + "px";
+    canvasFrame.style.height = Math.round(currentImgSize.h * scale) + "px";
+  } else {
+    viewport.classList.add("actual-size");
+    canvasFrame.style.width = currentImgSize.w + "px";
+    canvasFrame.style.height = currentImgSize.h + "px";
+  }
+}
+
+function applyOverlayVisibility() {
+  const isSplit = viewMode === "split";
+  const showOverlay = viewMode !== "original";
+  heatCanvas.style.display = showOverlay ? "block" : "none";
+  focusCanvas.style.display = showOverlay ? "block" : "none";
+  splitHandle.style.display = isSplit ? "block" : "none";
+  splitTagLeft.style.display = isSplit ? "block" : "none";
+  splitTagRight.style.display = isSplit ? "block" : "none";
+
+  if (isSplit) {
+    const pct = Math.round(splitRatio * 100);
+    splitHandle.style.left = pct + "%";
+    heatCanvas.style.clipPath = `inset(0 0 0 ${pct}%)`;
+    focusCanvas.style.clipPath = `inset(0 0 0 ${pct}%)`;
+  } else {
+    heatCanvas.style.clipPath = "none";
+    focusCanvas.style.clipPath = "none";
+  }
+}
+
+function drawOverlays(hit) {
+  const w = heatCanvas.width;
+  const h = heatCanvas.height;
+  const hctx = heatCanvas.getContext("2d");
+  const fctx = focusCanvas.getContext("2d");
+  hctx.clearRect(0, 0, w, h);
+  fctx.clearRect(0, 0, w, h);
+  if (!hit || !hit.patch_scores || !hit.patch_scores.length) return;
+
+  const grid = hit.patch_scores;
+  const gh = grid.length;
+  const gw = grid[0].length;
+
+  const off = document.createElement("canvas");
+  off.width = gw;
+  off.height = gh;
+  const octx = off.getContext("2d");
+  const imgData = octx.createImageData(gw, gh);
+  const d = imgData.data;
+  let ptr = 0;
+  for (let r = 0; r < gh; r++) {
+    for (let c = 0; c < gw; c++) {
+      const [R, G, B, A] = redGoldColor(grid[r][c]);
+      d[ptr++] = R; d[ptr++] = G; d[ptr++] = B; d[ptr++] = A;
+    }
+  }
+  octx.putImageData(imgData, 0, 0);
+
+  // Smooth bilinear upsampling with gentle Gaussian blur for crisp spotlight aesthetics.
+  hctx.save();
+  hctx.imageSmoothingEnabled = true;
+  hctx.imageSmoothingQuality = "high";
+  hctx.filter = "blur(8px)";
+  hctx.drawImage(off, 0, 0, w, h);
+  hctx.filter = "none";
+  hctx.globalAlpha = 0.55;
+  hctx.drawImage(off, 0, 0, w, h);
+  hctx.restore();
+
+  // Draw subtle rounded amber focus callout on the highest-scoring region.
+  const regions = hit.hot_regions || [];
+  if (regions.length > 0) {
+    const top = regions[0];
+    const x = top.x1 * w;
+    const y = top.y1 * h;
+    const rw = Math.max(24, (top.x2 - top.x1) * w);
+    const rh = Math.max(24, (top.y2 - top.y1) * h);
+    fctx.save();
+    fctx.strokeStyle = "rgba(245, 158, 11, 0.92)";
+    fctx.lineWidth = Math.max(2, Math.round(w / 420));
+    fctx.setLineDash([8, 5]);
+    fctx.shadowColor = "rgba(245, 158, 11, 0.55)";
+    fctx.shadowBlur = 10;
+    fctx.strokeRect(x, y, rw, rh);
+    fctx.restore();
+  }
+
+  applyOverlayVisibility();
+}
+
+function renderSelectedHit() {
+  const hit = state.hits[selectedIndex];
+  if (!hit) {
+    stageBar.style.display = "none";
+    canvasFrame.style.display = "none";
+    emptyState.style.display = "block";
+    return;
+  }
+  stageBar.style.display = "flex";
+  emptyState.style.display = "none";
+  canvasFrame.style.display = "inline-block";
+
+  activeFileName.textContent = `${hit.file} · Page ${hit.page}`;
+  activeGridInfo.textContent = `Patches ${hit.grid_w}×${hit.grid_h}`;
+  activeScoreInfo.textContent = `MaxSim ${hit.score.toFixed(1)}`;
+
+  const img = new Image();
+  img.onload = () => {
+    currentImgSize = { w: img.naturalWidth, h: img.naturalHeight };
+    pageCanvas.width = img.naturalWidth;
+    pageCanvas.height = img.naturalHeight;
+    heatCanvas.width = img.naturalWidth;
+    heatCanvas.height = img.naturalHeight;
+    focusCanvas.width = img.naturalWidth;
+    focusCanvas.height = img.naturalHeight;
+    pageCanvas.getContext("2d").drawImage(img, 0, 0);
+    applyFrameSize();
+    drawOverlays(hit);
+  };
+  img.src = `/api/page?file=${encodeURIComponent(hit.file)}&page=${hit.page}`;
+}
+
+function renderList() {
+  queryInput.value = state.query || "";
+  searchBtn.disabled = !state.searchable;
+  queryInput.disabled = !state.searchable;
+  metaSummary.textContent = `${state.hits.length} hits · ${state.total_pages} pages indexed`;
+  latencyPill.textContent = `${state.elapsed_ms} ms`;
+  modelRow.textContent = `Model: ${shortModelName(state.model_id)} · 1-bit Hamming`;
+
+  hitList.innerHTML = "";
+  const maxScore = state.hits.length ? Math.max(...state.hits.map(h => h.score), 1) : 1;
+  const minScore = state.hits.length ? Math.min(...state.hits.map(h => h.score), 0) : 0;
+  const span = Math.max(maxScore - minScore, 1);
+
+  state.hits.forEach((hit, idx) => {
+    const pct = state.hits.length === 1
+      ? 100
+      : Math.round(35 + 65 * ((hit.score - minScore) / span));
+    const card = document.createElement("div");
+    card.className = "hit-card" + (idx === selectedIndex ? " selected" : "");
+    const thumbUrl = `/api/thumb?file=${encodeURIComponent(hit.file)}&page=${hit.page}`;
+    card.innerHTML = `
+      <div class="thumb-wrap">
+        <img src="${thumbUrl}" alt="${hit.file} p${hit.page}" loading="lazy" />
+        <span class="rank-badge">#${idx + 1}</span>
+      </div>
+      <div class="hit-body">
+        <div>
+          <div class="hit-title" title="${hit.file}">${hit.file}</div>
+          <div class="hit-meta">
+            <span class="page-tag">Page ${hit.page}</span>
+            <span class="score-num">${hit.score.toFixed(1)}</span>
+          </div>
+        </div>
+        <div class="score-bar-track">
+          <div class="score-bar-fill" style="width:${pct}%"></div>
+        </div>
+      </div>`;
+    card.onclick = () => selectIndex(idx);
+    hitList.appendChild(card);
+  });
+}
+
+function selectIndex(idx) {
+  if (!state.hits.length) return;
+  selectedIndex = Math.max(0, Math.min(state.hits.length - 1, idx));
+  renderList();
+  renderSelectedHit();
+}
+
+function setMode(mode) {
+  viewMode = mode;
+  modeButtons.forEach(btn => btn.classList.toggle("active", btn.dataset.mode === mode));
+  applyOverlayVisibility();
+}
+
+modeButtons.forEach(btn => {
+  btn.onclick = () => setMode(btn.dataset.mode);
+});
+
+opacitySlider.oninput = (e) => {
+  const val = Number(e.target.value);
+  heatOpacity = val / 100;
+  opacityVal.textContent = `${val}%`;
+  const hit = state.hits[selectedIndex];
+  if (hit) drawOverlays(hit);
+};
+
+zoomToggle.onclick = () => {
+  fitToScreen = !fitToScreen;
+  zoomToggle.textContent = fitToScreen ? "Fit Page" : "100%";
+  zoomToggle.classList.toggle("active", fitToScreen);
+  applyFrameSize();
+};
+
+// Drag handler for Split comparison slider
+let draggingSplit = false;
+splitHandle.onpointerdown = (e) => {
+  draggingSplit = true;
+  splitHandle.setPointerCapture(e.pointerId);
+};
+splitHandle.onpointermove = (e) => {
+  if (!draggingSplit) return;
+  const rect = canvasFrame.getBoundingClientRect();
+  splitRatio = Math.max(0.08, Math.min(0.92, (e.clientX - rect.left) / rect.width));
+  applyOverlayVisibility();
+};
+splitHandle.onpointerup = () => { draggingSplit = false; };
+
+window.addEventListener("resize", applyFrameSize);
+window.addEventListener("keydown", (e) => {
+  if (document.activeElement === queryInput) return;
+  if (e.key === "ArrowDown") { e.preventDefault(); selectIndex(selectedIndex + 1); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); selectIndex(selectedIndex - 1); }
+  else if (e.key === "h" || e.key === "H") {
+    setMode(viewMode === "original" ? "heatmap" : "original");
+  }
+  else if (e.key === "s" || e.key === "S") {
+    setMode(viewMode === "split" ? "heatmap" : "split");
+  }
+  else if (e.key === "/" && !queryInput.disabled) {
+    e.preventDefault();
+    queryInput.focus();
+    queryInput.select();
+  }
+});
+
+document.getElementById("searchForm").onsubmit = async (e) => {
+  e.preventDefault();
+  if (!state.searchable) return;
+  const q = queryInput.value.trim();
+  if (!q) return;
+  metaSummary.textContent = "Searching...";
+  const res = await fetch(`/api/search?q=${encodeURIComponent(q)}&k=8`);
+  if (res.ok) {
+    state = await res.json();
+    selectedIndex = 0;
+    renderList();
+    renderSelectedHit();
+  }
+};
+
+fetch("/api/state").then(r => r.json()).then(data => {
+  state = data;
+  selectedIndex = 0;
+  renderList();
+  renderSelectedHit();
+});
+</script>
+</body>
+</html>

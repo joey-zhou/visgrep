@@ -220,7 +220,7 @@ def render_single_page(pdf_path: Path, page_num: int, max_side: int = 1600) -> I
         try:
             width_pt, height_pt = page.get_size()
             scale = max_side / max(width_pt, height_pt)
-            scale = max(1.0, min(scale, 4.0))
+            scale = max(0.35, min(scale, 4.0))
             bitmap = page.render(scale=scale)
             try:
                 return bitmap.to_pil().convert("RGB")
@@ -230,3 +230,8 @@ def render_single_page(pdf_path: Path, page_num: int, max_side: int = 1600) -> I
             page.close()
     finally:
         doc.close()
+
+
+def render_page_thumbnail(pdf_path: Path, page_num: int, max_side: int = 320) -> Image.Image:
+    """Render a compact sidebar thumbnail PNG for the hit list."""
+    return render_single_page(pdf_path, page_num, max_side=max_side)

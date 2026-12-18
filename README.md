@@ -32,20 +32,23 @@ Traditional PDF search tools (`pdfgrep`, OCR pipelines) break on **scanned contr
 
 ## 🚀 Quick Start
 
-> **Note:** `visgrep` is currently in active initial development (v0.1 scaffold). Watch or star the repository for the first PyPI release and companion Apache-2.0 weights.
+> **Status (v0.1.0):** Core indexing, 1-bit Hamming MaxSim search, and the local red-gold heatmap preview workbench (M1–M2) are working today with Apache-2.0 models (e.g. `Qwen/Qwen3.5-0.8B` / `Qwen/Qwen3-VL-2B-Instruct`). Companion distilled weights `joey-zhou/colqwen35-nano-zh` are coming in M3.
 
 ```bash
-# Planned zero-setup CLI workflow (once v0.1.0 is published)
-uvx visgrep search ./reports "Q3 gross margin drop bar chart" --preview
+# Install directly from GitHub via uv (or run locally after `uv sync`)
+uvx --from git+https://github.com/joey-zhou/visgrep visgrep index ./reports --model Qwen/Qwen3.5-0.8B
 
-# Build or incrementally update a compact 1-bit visual index (~11.5KB/page)
-uvx visgrep index ./papers --model joey-zhou/colqwen35-nano-zh-0.8b
+# Visual search with instant browser red-gold heatmap preview
+visgrep search ./reports "Q3 gross margin drop bar chart" --preview
 
 # Search scanned bilingual PDFs and output structured JSON hits
-uvx visgrep search ./contracts "违约金赔付比例条款" --top-k 5 --json
+visgrep search ./contracts "违约金赔付比例条款" --top-k 5 --json
 
-# Open the zero-dependency local visual heatmap previewer
-uvx visgrep serve ./reports --port 8765
+# Launch the zero-dependency interactive heatmap workbench
+visgrep serve ./reports --port 8765
+
+# Inspect 1-bit index footprint and FP32 compression ratio
+visgrep info ./reports
 ```
 
 ---
@@ -78,8 +81,8 @@ See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for the full 1-bit bit-packin
 ## 🗺️ Roadmap
 
 - [x] **M0**: PEP 621 Python package scaffold (`visgrep`), CLI contract, and visual retrieval architecture specification
-- [ ] **M1**: Incremental PDF page renderer + Apache-2.0 visual encoder runner + 1-bit binary index (`11.5KB/page`) + fast Hamming MaxSim search
-- [ ] **M2**: Patch-level similarity projection + zero-dependency local HTML/Canvas red-gold heatmap previewer (`visgrep serve` / `--preview`)
+- [x] **M1**: Incremental PDF page renderer + Apache-2.0 visual encoder runner + 1-bit binary index (`~11KB/page`, 32× vs FP32) + fast Hamming MaxSim search (`~29 ms` / 1,000 pages on CPU)
+- [x] **M2**: Focused patch-level similarity projection + zero-dependency local HTML5 Canvas red-gold heatmap workbench (`Heatmap / Split / Original`, thumbnail hits, `visgrep serve` / `--preview`)
 - [ ] **M3**: Companion Apache-2.0 bilingual model `joey-zhou/colqwen35-nano-zh` (0.8B / 2B) integration, optional Rust Hamming extension, and interactive HuggingFace Space demo
 
 ---

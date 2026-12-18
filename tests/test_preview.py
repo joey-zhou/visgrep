@@ -14,6 +14,7 @@ from PIL import Image
 from visgrep.preview import (
     PreviewServer,
     extract_hot_regions,
+    focus_patch_scores,
     project_patch_heatmap,
 )
 
@@ -38,7 +39,14 @@ def test_project_patch_heatmap_boundaries_and_quadrant_accuracy() -> None:
     assert hm[55, 75] > 0.95
     assert hm[5, 5] < 0.05
 
-    regions = extract_hot_regions(grid, threshold=0.75)
+    # Focused heatmap must zero out low-level background noise while retaining the peak.
+    noisy = np.full((10, 10), 10.0, dtype=np.float32)
+    noisy[2:4, 6:8] = 50.0
+    focused = focus_patch_scores(noisy)
+    assert float(focused[0, 0]) == 0.0
+    assert float(focused[2, 6]) == pytest.approx(1.0)
+
+    regions = extract_hot_regions(grid, threshold=0.55)
     assert len(regions) == 1
     assert regions[0]["x1"] == 0.75 and regions[0]["y1"] == 0.75
     assert regions[0]["x2"] == 1.0 and regions[0]["y2"] == 1.0
@@ -88,6 +96,11 @@ def test_preview_server_serves_html_state_png_and_blocks_traversal(tmp_path: Pat
             png_bytes = resp.read()
             assert resp.status == 200
             assert png_bytes[:8] == b"\x89PNG\r\n\x1a\n"
+
+        with urllib.request.urlopen(f"{base_url}/api/thumb?file=chart.pdf&page=1") as resp:
+            thumb_bytes = resp.read()
+            assert resp.status == 200
+            assert thumb_bytes[:8] == b"\x89PNG\r\n\x1a\n"
 
         with pytest.raises(urllib.error.HTTPError) as exc_info:
             urllib.request.urlopen(f"{base_url}/api/page?file=../secret.pdf&page=1")

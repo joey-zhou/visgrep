@@ -10,13 +10,14 @@ from collections import deque
 from collections.abc import Callable
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib import resources
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 import numpy as np
 
-from visgrep.render import render_single_page
+from visgrep.render import render_page_thumbnail, render_single_page
 from visgrep.search import SearchResponse
 
 
@@ -34,6 +35,28 @@ def normalize_patch_scores(patch_scores: np.ndarray) -> np.ndarray:
     if span <= 1e-8:
         return np.zeros_like(arr, dtype=np.float32)
     return np.clip((arr - lo) / span, 0.0, 1.0).astype(np.float32)
+
+
+def focus_patch_scores(
+    patch_scores: np.ndarray,
+    *,
+    floor_percentile: float = 72.0,
+    gamma: float = 1.6,
+) -> np.ndarray:
+    """Suppress page-background baseline noise and sharpen top-matching visual regions.
+
+    Clamping values below `floor_percentile` to zero prevents uniform low-level haze
+    across white page margins while preserving relative contrast on matched charts.
+    """
+    norm = normalize_patch_scores(patch_scores)
+    if float(norm.max()) <= 0.0:
+        return norm
+    floor = float(np.percentile(norm, floor_percentile))
+    if floor >= 1.0 - 1e-6:
+        # Degenerate peak plateau (e.g. tiny grid where >28% of cells hit max): keep raw norm.
+        return np.power(norm, gamma).astype(np.float32)
+    shifted = np.clip((norm - floor) / (1.0 - floor), 0.0, 1.0)
+    return np.power(shifted, gamma).astype(np.float32)
 
 
 def project_patch_heatmap(
@@ -76,17 +99,17 @@ def project_patch_heatmap(
 def extract_hot_regions(
     patch_scores: np.ndarray,
     *,
-    threshold: float = 0.75,
+    threshold: float = 0.55,
     top_n: int = 3,
 ) -> list[dict[str, float]]:
     """Extract top normalized bounding boxes `[0, 1]` around high-scoring patch clusters."""
-    norm = normalize_patch_scores(patch_scores)
+    focused = focus_patch_scores(patch_scores)
     raw = np.asarray(patch_scores, dtype=np.float32)
-    grid_h, grid_w = norm.shape
-    if float(norm.max()) <= 0.0:
+    grid_h, grid_w = focused.shape
+    if float(focused.max()) <= 0.0:
         return []
 
-    hot_mask = norm >= threshold
+    hot_mask = focused >= threshold
     visited = np.zeros_like(hot_mask, dtype=bool)
     regions: list[dict[str, float]] = []
 
@@ -99,6 +122,7 @@ def extract_hot_regions(
             r_min = r_max = r
             c_min = c_max = c
             peak = float(raw[r, c])
+            mass = float(focused[r, c])
 
             while queue:
                 cr, cc = queue.popleft()
@@ -116,6 +140,7 @@ def extract_hot_regions(
                         and not visited[nr, nc]
                     ):
                         visited[nr, nc] = True
+                        mass += float(focused[nr, nc])
                         queue.append((nr, nc))
 
             regions.append(
@@ -125,11 +150,12 @@ def extract_hot_regions(
                     "x2": round((c_max + 1) / grid_w, 4),
                     "y2": round((r_max + 1) / grid_h, 4),
                     "score": round(peak, 3),
+                    "_rank": mass * peak,
                 }
             )
 
-    regions.sort(key=lambda item: -item["score"])
-    return regions[:top_n]
+    regions.sort(key=lambda item: (-item["_rank"], -item["score"]))
+    return [{k: v for k, v in reg.items() if k != "_rank"} for reg in regions[:top_n]]
 
 
 def serialize_search_response(
@@ -151,8 +177,8 @@ def serialize_search_response(
             "hot_regions": extract_hot_regions(hit.patch_scores),
         }
         if include_grid:
-            norm = normalize_patch_scores(hit.patch_scores)
-            item["patch_scores"] = np.round(norm, 3).tolist()
+            focused = focus_patch_scores(hit.patch_scores)
+            item["patch_scores"] = np.round(focused, 3).tolist()
         hits_payload.append(item)
 
     return {
@@ -177,341 +203,9 @@ def resolve_safe_pdf(root_dir: Path, rel_path: str) -> Path:
     return candidate
 
 
-_PREVIEW_HTML = """<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>visgrep — Visual Heatmap Preview</title>
-<style>
-  :root {
-    --bg: #0c0d10;
-    --panel: #14161c;
-    --border: #252834;
-    --text: #eceef4;
-    --muted: #8b91a5;
-    --accent: #f59e0b;
-    --hot: #ef4444;
-  }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0;
-    background: var(--bg);
-    color: var(--text);
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    height: 100vh;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-  }
-  header {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 10px 16px;
-    background: var(--panel);
-    border-bottom: 1px solid var(--border);
-  }
-  .brand {
-    font-weight: 700;
-    letter-spacing: 0.4px;
-    color: var(--accent);
-    white-space: nowrap;
-  }
-  .search-form {
-    display: flex;
-    flex: 1;
-    gap: 8px;
-    max-width: 680px;
-  }
-  .search-form input {
-    flex: 1;
-    background: #0d0f14;
-    color: var(--text);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 7px 10px;
-    font-size: 14px;
-  }
-  .search-form button, .toggle-btn {
-    background: #1f2430;
-    color: var(--text);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 7px 12px;
-    font-size: 13px;
-    cursor: pointer;
-  }
-  .search-form button:hover, .toggle-btn:hover { border-color: var(--accent); }
-  .toggle-btn.active { background: #3b240b; border-color: var(--accent); color: #fde68a; }
-  .controls {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin-left: auto;
-    font-size: 12px;
-    color: var(--muted);
-  }
-  .controls input[type="range"] { width: 100px; accent-color: var(--accent); }
-  main {
-    display: flex;
-    flex: 1;
-    min-height: 0;
-  }
-  aside {
-    width: 310px;
-    border-right: 1px solid var(--border);
-    background: var(--panel);
-    display: flex;
-    flex-direction: column;
-    overflow-y: auto;
-  }
-  .meta-bar {
-    padding: 10px 14px;
-    font-size: 12px;
-    color: var(--muted);
-    border-bottom: 1px solid var(--border);
-  }
-  .hit-card {
-    padding: 12px 14px;
-    border-bottom: 1px solid var(--border);
-    cursor: pointer;
-    transition: background 0.12s;
-  }
-  .hit-card:hover { background: #1a1e28; }
-  .hit-card.selected {
-    background: #231c15;
-    border-left: 3px solid var(--accent);
-  }
-  .hit-file {
-    font-size: 13px;
-    font-weight: 600;
-    word-break: break-all;
-  }
-  .hit-sub {
-    margin-top: 4px;
-    display: flex;
-    justify-content: space-between;
-    font-size: 12px;
-    color: var(--muted);
-  }
-  .score-pill {
-    color: #fbbf24;
-    font-variant-numeric: tabular-nums;
-    font-weight: 600;
-  }
-  .stage {
-    flex: 1;
-    overflow: auto;
-    display: flex;
-    align-items: flex-start;
-    justify-content: center;
-    padding: 20px;
-    background: radial-gradient(circle at top, #171923, #0b0c10 70%);
-  }
-  .canvas-wrap {
-    position: relative;
-    display: inline-block;
-    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
-    border: 1px solid var(--border);
-    background: #ffffff;
-  }
-  .canvas-wrap canvas { display: block; max-width: 100%; height: auto; }
-  #heatCanvas {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    pointer-events: none;
-  }
-  .empty {
-    color: var(--muted);
-    padding: 32px;
-    text-align: center;
-    font-size: 14px;
-  }
-</style>
-</head>
-<body>
-<header>
-  <div class="brand">visgrep</div>
-  <form class="search-form" id="searchForm">
-    <input id="queryInput" type="text" placeholder="Visual query (EN / ZH)..." />
-    <button type="submit" id="searchBtn">Search</button>
-  </form>
-  <div class="controls">
-    <button type="button" class="toggle-btn active" id="toggleHeat">Heatmap ON</button>
-    <label>Opacity <input id="opacitySlider" type="range" min="0" max="100" value="65" /></label>
-  </div>
-</header>
-<main>
-  <aside>
-    <div class="meta-bar" id="metaBar">Loading index state...</div>
-    <div id="hitList"></div>
-  </aside>
-  <section class="stage">
-    <div class="canvas-wrap" id="canvasWrap" style="display:none;">
-      <canvas id="pageCanvas"></canvas>
-      <canvas id="heatCanvas"></canvas>
-    </div>
-    <div class="empty" id="emptyState">Select a matched page or enter a query.</div>
-  </section>
-</main>
-<script>
-let state = { query: "", hits: [], total_pages: 0, elapsed_ms: 0, searchable: false };
-let selectedIndex = 0;
-let showHeat = true;
-let heatOpacity = 0.65;
-
-const queryInput = document.getElementById("queryInput");
-const searchBtn = document.getElementById("searchBtn");
-const metaBar = document.getElementById("metaBar");
-const hitList = document.getElementById("hitList");
-const canvasWrap = document.getElementById("canvasWrap");
-const emptyState = document.getElementById("emptyState");
-const pageCanvas = document.getElementById("pageCanvas");
-const heatCanvas = document.getElementById("heatCanvas");
-const toggleHeatBtn = document.getElementById("toggleHeat");
-const opacitySlider = document.getElementById("opacitySlider");
-
-// Red-Gold heatmap palette: transparent below 0.22 -> deep crimson -> orange -> bright gold.
-function redGoldColor(v) {
-  if (v < 0.22) return [0, 0, 0, 0];
-  const t = Math.min(1, (v - 0.22) / 0.78);
-  let r, g, b;
-  if (t < 0.45) {
-    const k = t / 0.45;
-    r = Math.round(145 + 100 * k);
-    g = Math.round(18 + 52 * k);
-    b = Math.round(18 + 8 * k);
-  } else if (t < 0.8) {
-    const k = (t - 0.45) / 0.35;
-    r = 250;
-    g = Math.round(70 + 115 * k);
-    b = Math.round(26 * (1 - k));
-  } else {
-    const k = (t - 0.8) / 0.2;
-    r = 255;
-    g = Math.round(185 + 62 * k);
-    b = Math.round(10 + 130 * k);
-  }
-  const alpha = Math.round(255 * Math.pow(t, 0.85) * heatOpacity);
-  return [r, g, b, alpha];
-}
-
-function drawHeatmap(grid) {
-  const ctx = heatCanvas.getContext("2d");
-  ctx.clearRect(0, 0, heatCanvas.width, heatCanvas.height);
-  if (!showHeat || !grid || !grid.length) return;
-  const gh = grid.length;
-  const gw = grid[0].length;
-
-  // Render colored patch grid onto an offscreen canvas, then bilinearly upscale cleanly.
-  const off = document.createElement("canvas");
-  off.width = gw;
-  off.height = gh;
-  const octx = off.getContext("2d");
-  const imgData = octx.createImageData(gw, gh);
-  const d = imgData.data;
-  let ptr = 0;
-  for (let r = 0; r < gh; r++) {
-    for (let c = 0; c < gw; c++) {
-      const [R, G, B, A] = redGoldColor(grid[r][c]);
-      d[ptr++] = R; d[ptr++] = G; d[ptr++] = B; d[ptr++] = A;
-    }
-  }
-  octx.putImageData(imgData, 0, 0);
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(off, 0, 0, heatCanvas.width, heatCanvas.height);
-}
-
-function renderSelectedHit() {
-  const hit = state.hits[selectedIndex];
-  if (!hit) {
-    canvasWrap.style.display = "none";
-    emptyState.style.display = "block";
-    return;
-  }
-  emptyState.style.display = "none";
-  canvasWrap.style.display = "inline-block";
-
-  const img = new Image();
-  img.onload = () => {
-    pageCanvas.width = img.naturalWidth;
-    pageCanvas.height = img.naturalHeight;
-    heatCanvas.width = img.naturalWidth;
-    heatCanvas.height = img.naturalHeight;
-    pageCanvas.getContext("2d").drawImage(img, 0, 0);
-    drawHeatmap(hit.patch_scores);
-  };
-  img.src = `/api/page?file=${encodeURIComponent(hit.file)}&page=${hit.page}`;
-}
-
-function renderList() {
-  queryInput.value = state.query || "";
-  searchBtn.disabled = !state.searchable;
-  queryInput.disabled = !state.searchable;
-  const hitSummary = `${state.hits.length} hits / ${state.total_pages} pages`;
-  metaBar.textContent = `${hitSummary} · ${state.elapsed_ms} ms`;
-  hitList.innerHTML = "";
-  state.hits.forEach((hit, idx) => {
-    const card = document.createElement("div");
-    card.className = "hit-card" + (idx === selectedIndex ? " selected" : "");
-    card.innerHTML = `
-      <div class="hit-file">${hit.file}</div>
-      <div class="hit-sub">
-        <span>Page ${hit.page} (${hit.grid_w}×${hit.grid_h})</span>
-        <span class="score-pill">${hit.score.toFixed(1)}</span>
-      </div>`;
-    card.onclick = () => {
-      selectedIndex = idx;
-      renderList();
-      renderSelectedHit();
-    };
-    hitList.appendChild(card);
-  });
-}
-
-toggleHeatBtn.onclick = () => {
-  showHeat = !showHeat;
-  toggleHeatBtn.classList.toggle("active", showHeat);
-  toggleHeatBtn.textContent = showHeat ? "Heatmap ON" : "Heatmap OFF";
-  const hit = state.hits[selectedIndex];
-  if (hit) drawHeatmap(hit.patch_scores);
-};
-
-opacitySlider.oninput = (e) => {
-  heatOpacity = Number(e.target.value) / 100;
-  const hit = state.hits[selectedIndex];
-  if (hit) drawHeatmap(hit.patch_scores);
-};
-
-document.getElementById("searchForm").onsubmit = async (e) => {
-  e.preventDefault();
-  if (!state.searchable) return;
-  const q = queryInput.value.trim();
-  if (!q) return;
-  metaBar.textContent = "Searching...";
-  const res = await fetch(`/api/search?q=${encodeURIComponent(q)}&k=8`);
-  if (res.ok) {
-    state = await res.json();
-    selectedIndex = 0;
-    renderList();
-    renderSelectedHit();
-  }
-};
-
-fetch("/api/state").then(r => r.json()).then(data => {
-  state = data;
-  selectedIndex = 0;
-  renderList();
-  renderSelectedHit();
-});
-</script>
-</body>
-</html>
-"""
+def load_preview_html() -> bytes:
+    """Load the self-contained single-file preview HTML template from package resources."""
+    return resources.files("visgrep").joinpath("preview_ui.html").read_bytes()
 
 
 class PreviewServer:
@@ -529,6 +223,7 @@ class PreviewServer:
         self.search_fn = search_fn
         self._state = dict(initial_state)
         self._state["searchable"] = search_fn is not None
+        self._html_bytes = load_preview_html()
         self._lock = threading.Lock()
         self._httpd = self._build_server(port)
         self._thread: threading.Thread | None = None
@@ -563,12 +258,40 @@ class PreviewServer:
                 raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
                 self._send_bytes(status, raw, "application/json; charset=utf-8")
 
+            def _serve_rendered_png(self, query_str: str, *, thumbnail: bool) -> None:
+                qs = parse_qs(query_str)
+                rel_file = (qs.get("file") or [""])[0]
+                page_raw = (qs.get("page") or ["1"])[0]
+                try:
+                    page_num = int(page_raw)
+                    pdf_path = resolve_safe_pdf(parent.root_dir, rel_file)
+                    img = (
+                        render_page_thumbnail(pdf_path, page_num)
+                        if thumbnail
+                        else render_single_page(pdf_path, page_num)
+                    )
+                except PermissionError as exc:
+                    self._send_json(HTTPStatus.FORBIDDEN, {"error": str(exc)})
+                    return
+                except (FileNotFoundError, IndexError, ValueError) as exc:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+                    return
+
+                buf = io.BytesIO()
+                img.save(buf, format="PNG")
+                self._send_bytes(
+                    HTTPStatus.OK,
+                    buf.getvalue(),
+                    "image/png",
+                    cache_control="private, max-age=600",
+                )
+
             def do_GET(self) -> None:  # noqa: N802
                 parsed = urlparse(self.path)
                 if parsed.path in ("/", "/index.html"):
                     self._send_bytes(
                         HTTPStatus.OK,
-                        _PREVIEW_HTML.encode("utf-8"),
+                        parent._html_bytes,
                         "text/html; charset=utf-8",
                     )
                     return
@@ -600,28 +323,11 @@ class PreviewServer:
                     return
 
                 if parsed.path == "/api/page":
-                    qs = parse_qs(parsed.query)
-                    rel_file = (qs.get("file") or [""])[0]
-                    page_raw = (qs.get("page") or ["1"])[0]
-                    try:
-                        page_num = int(page_raw)
-                        pdf_path = resolve_safe_pdf(parent.root_dir, rel_file)
-                        img = render_single_page(pdf_path, page_num)
-                    except PermissionError as exc:
-                        self._send_json(HTTPStatus.FORBIDDEN, {"error": str(exc)})
-                        return
-                    except (FileNotFoundError, IndexError, ValueError) as exc:
-                        self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
-                        return
+                    self._serve_rendered_png(parsed.query, thumbnail=False)
+                    return
 
-                    buf = io.BytesIO()
-                    img.save(buf, format="PNG")
-                    self._send_bytes(
-                        HTTPStatus.OK,
-                        buf.getvalue(),
-                        "image/png",
-                        cache_control="private, max-age=300",
-                    )
+                if parsed.path == "/api/thumb":
+                    self._serve_rendered_png(parsed.query, thumbnail=True)
                     return
 
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})

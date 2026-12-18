@@ -229,10 +229,13 @@ def _print_hits_terminal(response, elapsed_s: float) -> None:
         print("[visgrep] 0 matches (index is empty).")
         return
 
+    max_loc = max(len(f"{h.page.rel_path}:p{h.page.page_num}") for h in response.hits)
     for hit in response.hits:
+        loc_plain = f"{hit.page.rel_path}:p{hit.page.page_num}"
+        pad = " " * (max_loc - len(loc_plain) + 2)
         print(
-            f"{c_file}{hit.page.rel_path}{c_rst}:{c_page}p{hit.page.page_num}{c_rst}  "
-            f"{c_score}score={hit.score:.1f}{c_rst}  "
+            f"{c_file}{hit.page.rel_path}{c_rst}:{c_page}p{hit.page.page_num}{c_rst}{pad}"
+            f"{c_score}score={hit.score:>6.1f}{c_rst}  "
             f"{c_dim}[{elapsed_s:.2f}s]{c_rst}"
         )
 
