@@ -24,7 +24,7 @@ jobs:
 
       - name: Install fast test environment
         run: |
-          uv venv
+          uv venv --clear
           uv pip install --no-deps -e .
           uv pip install "numpy>=1.26.0" "pillow>=10.4.0" "pypdfium2>=4.30.0" "pytest>=8.3.0" "ruff>=0.9.0"
 
