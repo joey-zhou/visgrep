@@ -4,6 +4,7 @@
 
 **Zero-OCR local visual grep for scanned PDFs, financial charts & slides — when `pdfgrep` returns 0 matches.**
 
+[![PyPI](https://img.shields.io/pypi/v/visgrep?color=blue)](https://pypi.org/project/visgrep/)
 [![CI](https://github.com/joey-zhou/visgrep/actions/workflows/ci.yml/badge.svg)](https://github.com/joey-zhou/visgrep/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](./LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](https://www.python.org/)
@@ -36,20 +37,20 @@ Traditional PDF search tools (`pdfgrep`, OCR pipelines) break on **scanned contr
 > **Status (v0.1.0):** Core indexing, 1-bit Hamming MaxSim search, and the local red-gold heatmap preview workbench (M1–M2) are working today with Apache-2.0 models (e.g. `Qwen/Qwen3.5-0.8B` / `Qwen/Qwen3-VL-2B-Instruct`). Companion distilled weights `joey-zhou/colqwen35-nano-zh` are coming in M3.
 
 ```bash
-# Install directly from GitHub via uv (or run locally after `uv sync`)
-uvx --from git+https://github.com/joey-zhou/visgrep visgrep index ./reports --model Qwen/Qwen3.5-0.8B
+# Zero-setup CLI via uvx (or `pip install visgrep`)
+uvx visgrep index ./reports --model Qwen/Qwen3.5-0.8B
 
 # Visual search with instant browser red-gold heatmap preview
-visgrep search ./reports "Q3 gross margin drop bar chart" --preview
+uvx visgrep search ./reports "Q3 gross margin drop bar chart" --preview
 
 # Search scanned bilingual PDFs and output structured JSON hits
-visgrep search ./contracts "违约金赔付比例条款" --top-k 5 --json
+uvx visgrep search ./contracts "违约金赔付比例条款" --top-k 5 --json
 
 # Launch the zero-dependency interactive heatmap workbench
-visgrep serve ./reports --port 8765
+uvx visgrep serve ./reports --port 8765
 
 # Inspect 1-bit index footprint and FP32 compression ratio
-visgrep info ./reports
+uvx visgrep info ./reports
 ```
 
 ---

@@ -4,6 +4,7 @@
 
 **当 `pdfgrep` 返回 `0 matches` 时 —— 像 `ripgrep` 一样丝滑的零 OCR 本地视觉 PDF / PPT 图表搜索 CLI。**
 
+[![PyPI](https://img.shields.io/pypi/v/visgrep?color=blue)](https://pypi.org/project/visgrep/)
 [![CI](https://github.com/joey-zhou/visgrep/actions/workflows/ci.yml/badge.svg)](https://github.com/joey-zhou/visgrep/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](./LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](https://www.python.org/)
@@ -36,20 +37,20 @@
 > **当前状态（v0.1.0）**：M1–M2 核心检索引擎（1-bit 二值索引、纯 CPU 29 ms 汉明 MaxSim 与零依赖暗黑红金热力图预览台）已可直接使用 Apache-2.0 模型（如 `Qwen/Qwen3.5-0.8B` / `Qwen/Qwen3-VL-2B-Instruct`）开箱运行；配套蒸馏小模型 `joey-zhou/colqwen35-nano-zh` 将在 M3 发布。
 
 ```bash
-# 通过 uv 直接从 GitHub 安装运行（或 clone 后执行 uv sync）
-uvx --from git+https://github.com/joey-zhou/visgrep visgrep index ./reports --model Qwen/Qwen3.5-0.8B
+# 通过 uvx 零安装直接运行（或 `pip install visgrep`）
+uvx visgrep index ./reports --model Qwen/Qwen3.5-0.8B
 
 # 检索扫描 PDF 并直接弹出浏览器红金热力图预览
-visgrep search ./reports "毛利率下滑柱状图" --preview
+uvx visgrep search ./reports "毛利率下滑柱状图" --preview
 
 # 检索扫描版中英双语合同并输出结构化 JSON 结果
-visgrep search ./contracts "违约金赔付比例条款" --top-k 5 --json
+uvx visgrep search ./contracts "违约金赔付比例条款" --top-k 5 --json
 
 # 启动零依赖本地浏览器红金热力图交互预览台（支持 Heatmap / Split 分屏对比）
-visgrep serve ./reports --port 8765
+uvx visgrep serve ./reports --port 8765
 
 # 查看本地 1-bit 索引占用体积与相对 FP32 的 32× 压缩比
-visgrep info ./reports
+uvx visgrep info ./reports
 ```
 
 ---
