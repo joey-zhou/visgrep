@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.11", "3.12"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install fast test environment
+        run: |
+          uv venv
+          uv pip install --no-deps -e .
+          uv pip install "numpy>=1.26.0" "pillow>=10.4.0" "pypdfium2>=4.30.0" "pytest>=8.3.0" "ruff>=0.9.0"
+
+      - name: Lint and format check
+        run: |
+          uv run --no-sync ruff format --check src tests
+          uv run --no-sync ruff check src tests
+
+      - name: Run unit tests
+        run: uv run --no-sync pytest -m "not slow" -v
+
+      - name: Verify package build
+        run: uv build

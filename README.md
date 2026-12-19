@@ -4,10 +4,11 @@
 
 **Zero-OCR local visual grep for scanned PDFs, financial charts & slides — when `pdfgrep` returns 0 matches.**
 
+[![CI](https://github.com/joey-zhou/visgrep/actions/workflows/ci.yml/badge.svg)](https://github.com/joey-zhou/visgrep/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](./LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](https://www.python.org/)
 [![Index Footprint](https://img.shields.io/badge/1--bit%20Index-11.5KB%2Fpage-brightgreen.svg)](#architecture)
-[![Status](https://img.shields.io/badge/Status-Active%20Development-orange.svg)](#roadmap)
+[![Release](https://img.shields.io/github/v/release/joey-zhou/visgrep?color=orange)](https://github.com/joey-zhou/visgrep/releases)
 
 English | [简体中文](./README_CN.md)
 

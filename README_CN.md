@@ -4,10 +4,11 @@
 
 **当 `pdfgrep` 返回 `0 matches` 时 —— 像 `ripgrep` 一样丝滑的零 OCR 本地视觉 PDF / PPT 图表搜索 CLI。**
 
+[![CI](https://github.com/joey-zhou/visgrep/actions/workflows/ci.yml/badge.svg)](https://github.com/joey-zhou/visgrep/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](./LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](https://www.python.org/)
 [![Index Footprint](https://img.shields.io/badge/1--bit%20Index-11.5KB%2Fpage-brightgreen.svg)](#架构概览)
-[![Status](https://img.shields.io/badge/Status-Active%20Development-orange.svg)](#路线图)
+[![Release](https://img.shields.io/github/v/release/joey-zhou/visgrep?color=orange)](https://github.com/joey-zhou/visgrep/releases)
 
 [English](./README.md) | 简体中文
 
