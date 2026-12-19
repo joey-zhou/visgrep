@@ -1,0 +1,20 @@
+[package]
+name = "visgrep-core"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Optional Rust SIMD/Rayon bitwise Hamming MaxSim accelerator for visgrep."
+
+[lib]
+name = "visgrep_core"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+numpy = "0.24"
+pyo3 = { version = "0.24", features = ["extension-module", "abi3-py311", "generate-import-lib"] }
+rayon = "1.10"
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = 3

@@ -1,0 +1,2 @@
+visgrep>=0.1.0
+gradio>=5.12.0

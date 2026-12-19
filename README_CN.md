@@ -13,6 +13,12 @@
 
 [English](./README.md) | 简体中文
 
+<br/>
+
+<img src="./docs/demo.gif" alt="visgrep 演示：pdfgrep 0 命中 vs visgrep 毫秒级红金热力图预览台" width="920" />
+
+*面对扫描版财报柱状图与论文架构图，当 `pdfgrep` 返回 `0 matches` 时，`visgrep` 零 OCR 毫秒级命中并在本地红金热力图工作台精准亮出目标页面。*
+
 </div>
 
 ---
@@ -80,12 +86,32 @@ flowchart LR
 
 ---
 
+## ⚡ 实测性能基准
+
+测试条件：标准桌面 CPU（128 维 1-bit 量化，720 patches/页，16 个查询 Token）与 RTX 2080Ti（Turing `sm_75` 自动回退 `float16 + sdpa`）：
+
+| 实测指标 | 纯 Python 版（`visgrep`） | 挂载可选 Rust 核心（`crates/visgrep-core`） |
+|---|---:|---:|
+| 每页索引体积（`~720 patches × 128d`） | **10.7 – 11.5 KB/页** *（相对 FP32 压缩 32×）* | **10.7 – 11.5 KB/页** *（索引格式完全一致）* |
+| **1,000 页** 纯 CPU 精确汉明 MaxSim（72 万 Patch） | **29.1 ms** | **1.74 ms** *（对比单线程 NumPy 提速 41.8×）* |
+| **10,000 页** 纯 CPU 精确汉明 MaxSim（720 万 Patch） | ~290 ms | **13.37 ms** |
+| 索引编码峰值显存（`Qwen/Qwen3.5-0.8B`，`bs=2`） | **1.80 GB** *（2080Ti `sm_75` FP16 + SDPA）* | **1.80 GB** |
+
+可选启用 Rust 原生加速核（零代码改动，安装后 `visgrep` 自动无感启用）：
+
+```bash
+maturin develop --release -m crates/visgrep-core/Cargo.toml
+```
+
+---
+
 ## 🗺️ 路线图
 
 - [x] **M0**：标准 PEP 621 Python 包骨架（`visgrep`）、CLI 契约与视觉检索架构规范
-- [x] **M1**：增量 PDF 页面渲染 + Apache-2.0 视觉编码器运行器 + 1-bit 二值索引（`~11KB/页`，32× 压缩）+ 快速汉明 MaxSim 检索（纯 CPU 1,000 页约 `29 ms`）
+- [x] **M1**：增量 PDF 页面渲染 + Apache-2.0 视觉编码器运行器 + 1-bit 二值索引（`~11KB/页`，32× 压缩）+ 快速汉明 MaxSim 检索（纯 CPU 1,000 页约 `29.1 ms`）
 - [x] **M2**：聚焦式 Patch 相似度投影 + 零依赖本地 HTML5 Canvas 暗黑红金热力图预览工作台（支持缩略图导航、`Heatmap / Split / Original` 分屏对比、`visgrep serve` / `--preview`）
-- [ ] **M3**：集成配套 Apache-2.0 双语模型 `joey-zhou/colqwen35-nano-zh`（0.8B / 2B）、可选 Rust 汉明检索加速扩展及免费 HuggingFace Space 在线体验页
+- [x] **M3（核心扩展与工具链）**：可选 Rust PyO3/Rayon SIMD 加速核（`crates/visgrep-core`，**1,000 页 1.74 ms / 10,000 页 13.37 ms**）、纯 Apache-2.0 1-bit QAT 蒸馏训练脚本（`training/train_colqwen35_qat.py`）、免费 HuggingFace Space 零安装体验页工程（`spaces/hf-demo/`）与 README 首屏 16 秒高清对比 GIF
+- [ ] **M3（云端蒸馏与托管）**：在 Colab 上完成纯 Apache-2.0 中英双语小模型 `joey-zhou/colqwen35-nano-zh`（0.8B / 2B）蒸馏发布与在线 HF Space 托管上线
 
 ---
 

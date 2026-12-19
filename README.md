@@ -13,6 +13,12 @@
 
 English | [简体中文](./README_CN.md)
 
+<br/>
+
+<img src="./docs/demo.gif" alt="visgrep demo: pdfgrep 0 matches vs visgrep visual red-gold heatmap workbench" width="920" />
+
+*When `pdfgrep` returns `0 matches` on scanned financial charts and academic figures, `visgrep` finds the exact page in milliseconds and illuminates the matching visual region offline.*
+
 </div>
 
 ---
@@ -80,12 +86,32 @@ See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for the full 1-bit bit-packin
 
 ---
 
+## ⚡ Benchmarks (Measured)
+
+Measured on a standard desktop CPU (128-dim 1-bit packed vectors, 720 patches/page, 16 query tokens) and RTX 2080Ti (`sm_75`, automatic `float16 + sdpa` fallback):
+
+| Metric | Pure Python (`visgrep`) | With Optional Rust Core (`crates/visgrep-core`) |
+|---|---:|---:|
+| Index size per page (`~720 patches × 128d`) | **10.7 – 11.5 KB/page** *(32× vs FP32)* | **10.7 – 11.5 KB/page** *(exact same index)* |
+| **1,000 pages** exact CPU Hamming MaxSim (720K patches) | **29.1 ms** | **1.74 ms** *(41.8× vs 1T NumPy)* |
+| **10,000 pages** exact CPU Hamming MaxSim (7.2M patches) | ~290 ms | **13.37 ms** |
+| Peak GPU VRAM during indexing (`Qwen/Qwen3.5-0.8B`, `bs=2`) | **1.80 GB** *(Turing `sm_75` FP16 + SDPA)* | **1.80 GB** |
+
+Optional Rust native acceleration (zero code changes; `visgrep` auto-detects `visgrep_core` when installed):
+
+```bash
+maturin develop --release -m crates/visgrep-core/Cargo.toml
+```
+
+---
+
 ## 🗺️ Roadmap
 
 - [x] **M0**: PEP 621 Python package scaffold (`visgrep`), CLI contract, and visual retrieval architecture specification
-- [x] **M1**: Incremental PDF page renderer + Apache-2.0 visual encoder runner + 1-bit binary index (`~11KB/page`, 32× vs FP32) + fast Hamming MaxSim search (`~29 ms` / 1,000 pages on CPU)
+- [x] **M1**: Incremental PDF page renderer + Apache-2.0 visual encoder runner + 1-bit binary index (`~11KB/page`, 32× vs FP32) + fast Hamming MaxSim search (`29.1 ms` / 1,000 pages on CPU)
 - [x] **M2**: Focused patch-level similarity projection + zero-dependency local HTML5 Canvas red-gold heatmap workbench (`Heatmap / Split / Original`, thumbnail hits, `visgrep serve` / `--preview`)
-- [ ] **M3**: Companion Apache-2.0 bilingual model `joey-zhou/colqwen35-nano-zh` (0.8B / 2B) integration, optional Rust Hamming extension, and interactive HuggingFace Space demo
+- [x] **M3 (Core & Tooling)**: Optional Rust PyO3/Rayon SIMD accelerator (`crates/visgrep-core`, **1.74 ms / 1K pages**, **13.37 ms / 10K pages**), 1-bit QAT distillation trainer (`training/train_colqwen35_qat.py`), HuggingFace Space demo app (`spaces/hf-demo/`), and README hero demo GIF
+- [ ] **M3 (Cloud Weights)**: Publish distilled Apache-2.0 bilingual weights `joey-zhou/colqwen35-nano-zh` (0.8B / 2B) and hosted HuggingFace Space live instance
 
 ---
 

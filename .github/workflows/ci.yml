@@ -38,3 +38,29 @@ jobs:
 
       - name: Verify package build
         run: uv build
+
+  rust-core:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build and verify visgrep-core extension
+        run: |
+          uv venv --clear
+          uv pip install --no-deps -e .
+          uv pip install "numpy>=1.26.0" "pillow>=10.4.0" "pypdfium2>=4.30.0" "pytest>=8.3.0" "maturin>=1.7,<2.0"
+          uv run --no-sync maturin develop --release -m crates/visgrep-core/Cargo.toml
+          uv run --no-sync pytest tests/test_search.py -v
