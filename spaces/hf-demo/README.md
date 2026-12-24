@@ -14,7 +14,7 @@ pinned: false
 
 Interactive browser demo for **[visgrep](https://github.com/joey-zhou/visgrep)** (`uvx visgrep` on [PyPI](https://pypi.org/project/visgrep/)).
 
-Upload a scanned PDF, financial chart deck, or academic paper and search visually in English or Chinese — **zero OCR**, **~11.5 KB/page 1-bit binary index**, and **red-gold patch heatmap grounding**.
+Click any built-in sample (Chinese scanned gross margin bar chart, English system architecture diagram, or bilingual multi-column financial table) for instant zero-upload search — or upload your own PDF (max 20 pages) and search visually in English or Chinese with **zero OCR**, **~11.5 KB/page 1-bit binary index**, and **red-gold patch heatmap grounding**.
 
 - GitHub Repository: https://github.com/joey-zhou/visgrep
 - PyPI Package: https://pypi.org/project/visgrep/

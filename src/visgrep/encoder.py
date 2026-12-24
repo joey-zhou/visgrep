@@ -15,13 +15,13 @@ from PIL import Image
 from visgrep.render import DEFAULT_PATCH_BUDGET, DEFAULT_PATCH_STRIDE
 from visgrep.store import DEFAULT_EMBED_DIM
 
-DEFAULT_MODEL_ID = "joey-zhou/colqwen35-nano-zh-0.8b"
+DEFAULT_MODEL_ID = "Qwen/Qwen3.5-0.8B"
 RECOMMENDED_APACHE_MODELS = (
-    "joey-zhou/colqwen35-nano-zh-0.8b",
-    "joey-zhou/colqwen35-nano-zh-2b",
     "Qwen/Qwen3.5-0.8B",
     "Qwen/Qwen3.5-2B",
     "Qwen/Qwen3-VL-2B-Instruct",
+    "joey-zhou/colqwen35-nano-zh-0.8b",
+    "joey-zhou/colqwen35-nano-zh-2b",
 )
 
 # Non-commercial research checkpoints explicitly excluded by project licensing policy.
@@ -45,6 +45,56 @@ PROJECTION_WEIGHT_FILES = (
 
 class LicenseViolationError(ValueError):
     """Raised when a user requests a non-commercial research-only checkpoint."""
+
+
+class ModelAccessError(RuntimeError):
+    """Raised when a Hugging Face Hub model cannot be loaded due to HTTP 401/404."""
+
+
+def _detect_hub_status(exc: BaseException) -> int | None:
+    """Walk an exception chain to classify Hugging Face Hub 401/404 load errors."""
+    seen: set[int] = set()
+    curr: BaseException | None = exc
+    while curr is not None and id(curr) not in seen:
+        seen.add(id(curr))
+        status = getattr(getattr(curr, "response", None), "status_code", None)
+        if status in (401, 404):
+            return int(status)
+        cls_name = type(curr).__name__
+        if cls_name == "GatedRepoError":
+            return 401
+        if cls_name == "RepositoryNotFoundError":
+            return 404
+        msg = str(curr).lower()
+        if "401 client error" in msg or "unauthorized" in msg or "gated repo" in msg:
+            return 401
+        if (
+            "404 client error" in msg
+            or "repository not found" in msg
+            or "not a valid model identifier" in msg
+        ):
+            return 404
+        curr = curr.__cause__ or curr.__context__
+    return None
+
+
+def format_hub_access_error(model_id: str, exc: BaseException) -> str | None:
+    """Return an actionable message for Hub 401/404 errors, or None for other failures."""
+    status = _detect_hub_status(exc)
+    if status is None:
+        return None
+    if status == 401:
+        reason = "authentication required or repository is private/gated (HTTP 401)"
+        hint = " Run `hf auth login` (or set HF_TOKEN) if you have access to this repo."
+    else:
+        reason = "repository was not found on Hugging Face Hub (HTTP 404)"
+        hint = " Check the model ID or local path."
+    public_models = ", ".join(RECOMMENDED_APACHE_MODELS[:3])
+    return (
+        f"Cannot load model {model_id!r}: {reason}.{hint} "
+        f"Use a public Apache-2.0 model instead: --model {DEFAULT_MODEL_ID} "
+        f"(alternatives: {public_models})."
+    )
 
 
 @dataclass(frozen=True)
@@ -229,6 +279,15 @@ class VisualEncoder:
         self._image_token_id: int | None = None
         self._spatial_merge_size: int = 2
 
+    def _load_pretrained(self, loader: Any, *args: Any, **kwargs: Any) -> Any:
+        try:
+            return loader(*args, **kwargs)
+        except Exception as exc:
+            friendly = format_hub_access_error(self.model_id, exc)
+            if friendly is not None:
+                raise ModelAccessError(friendly) from exc
+            raise
+
     def _load(self) -> None:
         if self._model is not None:
             return
@@ -244,7 +303,8 @@ class VisualEncoder:
         torch_dtype = dtype_map[self.runtime.dtype_name]
 
         processor_kwargs: dict[str, Any] = {}
-        self._processor = transformers.AutoProcessor.from_pretrained(
+        self._processor = self._load_pretrained(
+            transformers.AutoProcessor.from_pretrained,
             self.model_id,
             **processor_kwargs,
         )
@@ -273,14 +333,16 @@ class VisualEncoder:
             "low_cpu_mem_usage": True,
         }
         try:
-            self._model = model_cls.from_pretrained(
+            self._model = self._load_pretrained(
+                model_cls.from_pretrained,
                 self.model_id,
                 dtype=torch_dtype,
                 **load_kwargs,
             )
         except TypeError:
             # Compatibility with transformers <5 that expect `torch_dtype`.
-            self._model = model_cls.from_pretrained(
+            self._model = self._load_pretrained(
+                model_cls.from_pretrained,
                 self.model_id,
                 torch_dtype=torch_dtype,
                 **load_kwargs,

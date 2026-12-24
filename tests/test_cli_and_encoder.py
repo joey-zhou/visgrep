@@ -1,7 +1,9 @@
-"""Tests for license enforcement, sm_75 hardware adaptation, CLI parsing, and JSON output."""
+"""Tests for license enforcement, Hub fallbacks, sm_75 adaptation, CLI, and stdio MCP."""
 
 from __future__ import annotations
 
+import base64
+import io
 import json
 import os
 from pathlib import Path
@@ -12,12 +14,17 @@ from PIL import Image
 
 from visgrep import cli
 from visgrep.encoder import (
+    DEFAULT_MODEL_ID,
+    RECOMMENDED_APACHE_MODELS,
     LicenseViolationError,
+    ModelAccessError,
     VisualEncoder,
     build_orthogonal_projection,
+    format_hub_access_error,
     select_runtime_config,
     validate_model_license,
 )
+from visgrep.mcp import INVALID_PARAMS, METHOD_NOT_FOUND, PARSE_ERROR, McpServer, serve_mcp_stdio
 from visgrep.store import BinaryIndexStore, pack_binary
 
 
@@ -138,6 +145,200 @@ def test_cli_parser_json_outputs_and_license_rejection(
     assert hit["page"] == 1
     assert hit["score"] == 256.0
     assert isinstance(hit["hot_regions"], list)
+
+
+def test_default_model_and_hub_401_404_error_messages() -> None:
+    assert DEFAULT_MODEL_ID == "Qwen/Qwen3.5-0.8B"
+    assert "joey-zhou/colqwen35-nano-zh-0.8b" in RECOMMENDED_APACHE_MODELS
+
+    class _FakeResp:
+        def __init__(self, status_code: int) -> None:
+            self.status_code = status_code
+
+    class _FakeHttpError(RuntimeError):
+        def __init__(self, status_code: int) -> None:
+            super().__init__(f"{status_code} Client Error")
+            self.response = _FakeResp(status_code)
+
+    class GatedRepoError(RuntimeError):
+        pass
+
+    class RepositoryNotFoundError(RuntimeError):
+        pass
+
+    # Wrapped cause chains from transformers must still resolve to readable hints.
+    wrapped_401 = OSError("failed to load")
+    wrapped_401.__cause__ = _FakeHttpError(401)
+    msg_401 = format_hub_access_error("joey-zhou/colqwen35-nano-zh-0.8b", wrapped_401)
+    assert msg_401 is not None and "401" in msg_401 and "HF_TOKEN" in msg_401
+    assert DEFAULT_MODEL_ID in msg_401
+
+    msg_gated = format_hub_access_error("org/gated-model", GatedRepoError("gated"))
+    assert msg_gated is not None and "401" in msg_gated
+
+    msg_404 = format_hub_access_error("org/missing", RepositoryNotFoundError("missing"))
+    assert msg_404 is not None and "404" in msg_404 and DEFAULT_MODEL_ID in msg_404
+
+    assert format_hub_access_error("org/ok", RuntimeError("out of memory")) is None
+
+    encoder = VisualEncoder(model_id="org/missing")
+
+    def _boom(*args, **kwargs):
+        raise _FakeHttpError(404)
+
+    with pytest.raises(ModelAccessError, match="404"):
+        encoder._load_pretrained(_boom, "org/missing")
+
+
+def test_mcp_stdio_protocol_tools_and_error_handling(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pdf_path = tmp_path / "deck.pdf"
+    Image.new("RGB", (480, 320), color=(245, 245, 245)).save(pdf_path, "PDF")
+
+    rng = np.random.default_rng(17)
+    page_vec = rng.standard_normal((16, 128), dtype=np.float32)
+    with BinaryIndexStore(tmp_path).open(create=True) as store:
+        store.set_meta(model_id=DEFAULT_MODEL_ID, dim=128, patch_budget=720)
+        store.upsert_file_pages("deck.pdf", "cafebabe", [(1, 4, 4, pack_binary(page_vec))])
+
+    parser = cli.build_parser()
+    parsed = parser.parse_args(["mcp", str(tmp_path), "--device", "cpu"])
+    assert parsed.command == "mcp" and parsed.device == "cpu"
+
+    server = McpServer(tmp_path, device="cpu")
+    init = server.handle_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {"protocolVersion": "2024-11-05"},
+        }
+    )
+    assert init is not None
+    assert init["result"]["protocolVersion"] == "2024-11-05"
+    assert init["result"]["serverInfo"]["name"] == "visgrep"
+    assert server.handle_message({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
+    assert server.handle_message({"jsonrpc": "2.0", "id": 2, "method": "ping"}) == {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "result": {},
+    }
+
+    listed = server.handle_message({"jsonrpc": "2.0", "id": 3, "method": "tools/list"})
+    assert listed is not None
+    tool_names = [t["name"] for t in listed["result"]["tools"]]
+    assert tool_names == ["visgrep_search", "visgrep_info", "visgrep_render_page"]
+
+    info_res = server.handle_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {"name": "visgrep_info", "arguments": {}},
+        }
+    )
+    assert info_res is not None and info_res["result"]["isError"] is False
+    info_data = json.loads(info_res["result"]["content"][0]["text"])
+    assert info_data["num_pages"] == 1 and info_data["model_id"] == DEFAULT_MODEL_ID
+
+    render_res = server.handle_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {
+                "name": "visgrep_render_page",
+                "arguments": {"file": "deck.pdf", "page": 1, "max_side": 320},
+            },
+        }
+    )
+    assert render_res is not None and render_res["result"]["isError"] is False
+    img_block = render_res["result"]["content"][0]
+    assert img_block["type"] == "image" and img_block["mimeType"] == "image/png"
+    assert base64.b64decode(img_block["data"])[:8] == b"\x89PNG\r\n\x1a\n"
+
+    # Path traversal must be rejected as a tool error instead of reading outside root.
+    bad_path = server.handle_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "tools/call",
+            "params": {
+                "name": "visgrep_render_page",
+                "arguments": {"file": "../outside.pdf", "page": 1},
+            },
+        }
+    )
+    assert bad_path is not None and bad_path["result"]["isError"] is True
+
+    # Protocol error codes for bad JSON, unknown method, and unknown tool.
+    assert server.handle_line("{bad")["error"]["code"] == PARSE_ERROR  # type: ignore[index]
+    assert (
+        server.handle_message({"jsonrpc": "2.0", "id": 7, "method": "nope"})["error"]["code"]  # type: ignore[index]
+        == METHOD_NOT_FOUND
+    )
+    assert (
+        server.handle_message(
+            {
+                "jsonrpc": "2.0",
+                "id": 8,
+                "method": "tools/call",
+                "params": {"name": "unknown_tool", "arguments": {}},
+            }
+        )["error"]["code"]  # type: ignore[index]
+        == INVALID_PARAMS
+    )
+
+    # Full stdio round-trip with noisy print() during search must keep stdout clean JSON-RPC.
+    def _noisy_encode(self: VisualEncoder, q: str) -> np.ndarray:
+        print("progress bar noise")
+        return page_vec[:2]
+
+    monkeypatch.setattr(VisualEncoder, "encode_query", _noisy_encode)
+    in_buf = io.BytesIO(
+        (
+            json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 9,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "visgrep_search",
+                        "arguments": {"query": "柱状图", "top_k": 1},
+                    },
+                },
+                ensure_ascii=False,
+            )
+            + "\n"
+        ).encode("utf-8")
+    )
+    out_buf = io.BytesIO()
+    err_buf = io.StringIO()
+    assert serve_mcp_stdio(tmp_path, stdin=in_buf, stdout=out_buf, stderr=err_buf) == 0
+    assert "progress bar noise" in err_buf.getvalue()
+    frames = [json.loads(line) for line in out_buf.getvalue().decode("utf-8").splitlines()]
+    assert len(frames) == 1
+    search_data = json.loads(frames[0]["result"]["content"][0]["text"])
+    assert search_data["hits"][0]["file"] == "deck.pdf"
+    assert search_data["hits"][0]["score"] == 256.0
+
+    # Hub 401/404 failure during search surfaces as readable MCP tool error.
+    def _deny_encode(self: VisualEncoder, q: str) -> np.ndarray:
+        raise ModelAccessError(f"Cannot load model: HTTP 401; use --model {DEFAULT_MODEL_ID}")
+
+    monkeypatch.setattr(VisualEncoder, "encode_query", _deny_encode)
+    denied = server.handle_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/call",
+            "params": {"name": "visgrep_search", "arguments": {"query": "chart"}},
+        }
+    )
+    assert denied is not None and denied["result"]["isError"] is True
+    assert "HTTP 401" in denied["result"]["content"][0]["text"]
 
 
 @pytest.mark.slow

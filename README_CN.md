@@ -40,11 +40,11 @@
 
 ## 🚀 快速开始
 
-> **当前状态（v0.1.0）**：M1–M2 核心检索引擎（1-bit 二值索引、纯 CPU 29 ms 汉明 MaxSim 与零依赖暗黑红金热力图预览台）已可直接使用 Apache-2.0 模型（如 `Qwen/Qwen3.5-0.8B` / `Qwen/Qwen3-VL-2B-Instruct`）开箱运行；配套蒸馏小模型 `joey-zhou/colqwen35-nano-zh` 将在 M3 发布。
+> **当前状态（v0.2.0）**：默认模型已切换为已公开的 Apache-2.0 `Qwen/Qwen3.5-0.8B`，支持零参数开箱即跑；内置 1-bit 二值索引、纯 CPU 29 ms 汉明 MaxSim、零依赖暗黑红金热力图预览台与纯标准库 stdio MCP Server（`visgrep mcp`）。配套蒸馏小模型 `joey-zhou/colqwen35-nano-zh-0.8b` 作为可选推荐模型将在后续发布。
 
 ```bash
-# 通过 uvx 零安装直接运行（或 `pip install visgrep`）
-uvx visgrep index ./reports --model Qwen/Qwen3.5-0.8B
+# 通过 uvx 零安装直接运行（默认使用公开 Apache-2.0 模型 Qwen/Qwen3.5-0.8B）
+uvx visgrep index ./reports
 
 # 检索扫描 PDF 并直接弹出浏览器红金热力图预览
 uvx visgrep search ./reports "毛利率下滑柱状图" --preview
@@ -55,9 +55,81 @@ uvx visgrep search ./contracts "违约金赔付比例条款" --top-k 5 --json
 # 启动零依赖本地浏览器红金热力图交互预览台（支持 Heatmap / Split 分屏对比）
 uvx visgrep serve ./reports --port 8765
 
+# 启动纯标准库本地 stdio MCP Server 供 AI 编程助手调用
+uvx visgrep mcp ./reports
+
 # 查看本地 1-bit 索引占用体积与相对 FP32 的 32× 压缩比
 uvx visgrep info ./reports
 ```
+
+---
+
+## 🤖 MCP Server（AI 编程助手接入）
+
+`visgrep mcp <target>` 基于 **Python 纯标准库**实现轻量 JSON-RPC 2.0 `stdio` MCP Server（零新增重型依赖，模型按需懒加载），暴露 3 个工具：
+
+- `visgrep_search` — 零 OCR 视觉检索，返回排序命中页与归一化热点区域边界框
+- `visgrep_info` — 查看索引模型、页数、二进制体积与 FP32 压缩比
+- `visgrep_render_page` — 将命中原页渲染为 base64 PNG 图片（`image/png`）供多模态 Agent 直接查看
+
+<details>
+<summary><b>Claude Code</b></summary>
+
+```bash
+claude mcp add visgrep -- uvx visgrep mcp /path/to/reports
+```
+
+</details>
+
+<details>
+<summary><b>OpenCode</b>（<code>opencode.json</code>）</summary>
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "visgrep": {
+        "type": "local",
+        "command": ["uvx", "visgrep", "mcp", "/path/to/reports"]
+      }
+    }
+  }
+}
+```
+
+</details>
+
+<details>
+<summary><b>Cursor</b>（<code>.cursor/mcp.json</code>）</summary>
+
+```json
+{
+  "mcpServers": {
+    "visgrep": {
+      "command": "uvx",
+      "args": ["visgrep", "mcp", "/path/to/reports"]
+    }
+  }
+}
+```
+
+</details>
+
+<details>
+<summary><b>Hermes</b>（<code>~/.hermes/config.yaml</code>）</summary>
+
+```yaml
+mcp_servers:
+  visgrep:
+    command: "uvx"
+    args:
+      - "visgrep"
+      - "mcp"
+      - "/path/to/reports"
+```
+
+</details>
 
 ---
 

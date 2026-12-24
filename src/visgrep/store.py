@@ -60,6 +60,23 @@ class IndexStats:
     def compression_ratio(self) -> float:
         return self.fp32_equivalent_bytes / self.binary_bytes if self.binary_bytes else 0.0
 
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "index_dir": str(self.index_dir),
+            "model_id": self.model_id,
+            "dim": self.dim,
+            "patch_budget": self.patch_budget,
+            "num_files": self.num_files,
+            "num_pages": self.num_pages,
+            "total_patches": self.total_patches,
+            "binary_bytes": self.binary_bytes,
+            "sqlite_bytes": self.sqlite_bytes,
+            "dead_bytes": self.dead_bytes,
+            "bytes_per_page": round(self.bytes_per_page, 1),
+            "fp32_equivalent_bytes": self.fp32_equivalent_bytes,
+            "compression_ratio": round(self.compression_ratio, 2),
+        }
+
 
 def pack_binary(vectors: np.ndarray) -> np.ndarray:
     """Pack float vectors `(N, D)` into 1-bit `uint8` array `(N, D // 8)`.

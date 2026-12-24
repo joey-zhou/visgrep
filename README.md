@@ -40,11 +40,11 @@ Traditional PDF search tools (`pdfgrep`, OCR pipelines) break on **scanned contr
 
 ## 🚀 Quick Start
 
-> **Status (v0.1.0):** Core indexing, 1-bit Hamming MaxSim search, and the local red-gold heatmap preview workbench (M1–M2) are working today with Apache-2.0 models (e.g. `Qwen/Qwen3.5-0.8B` / `Qwen/Qwen3-VL-2B-Instruct`). Companion distilled weights `joey-zhou/colqwen35-nano-zh` are coming in M3.
+> **Status (v0.2.0):** Zero-config indexing with public Apache-2.0 `Qwen/Qwen3.5-0.8B` (default), 1-bit Hamming MaxSim search, local red-gold heatmap preview workbench, and a pure-stdlib stdio MCP server (`visgrep mcp`) are ready out of the box. Companion distilled weights `joey-zhou/colqwen35-nano-zh-0.8b` (optional) are coming soon.
 
 ```bash
-# Zero-setup CLI via uvx (or `pip install visgrep`)
-uvx visgrep index ./reports --model Qwen/Qwen3.5-0.8B
+# Zero-setup CLI via uvx (defaults to public Apache-2.0 Qwen/Qwen3.5-0.8B)
+uvx visgrep index ./reports
 
 # Visual search with instant browser red-gold heatmap preview
 uvx visgrep search ./reports "Q3 gross margin drop bar chart" --preview
@@ -55,9 +55,81 @@ uvx visgrep search ./contracts "违约金赔付比例条款" --top-k 5 --json
 # Launch the zero-dependency interactive heatmap workbench
 uvx visgrep serve ./reports --port 8765
 
+# Start the zero-dependency stdio MCP server for AI coding agents
+uvx visgrep mcp ./reports
+
 # Inspect 1-bit index footprint and FP32 compression ratio
 uvx visgrep info ./reports
 ```
+
+---
+
+## 🤖 MCP Server (AI Agent Integration)
+
+`visgrep mcp <target>` runs a lightweight, **pure Python stdlib** JSON-RPC 2.0 MCP server over `stdio` exposing three tools:
+
+- `visgrep_search` — zero-OCR visual search returning ranked hits + normalized hot-region bounding boxes
+- `visgrep_info` — index model, page count, binary footprint, and compression ratio
+- `visgrep_render_page` — renders a matched page as a base64 PNG image (`image/png`) for multimodal inspection
+
+<details>
+<summary><b>Claude Code</b></summary>
+
+```bash
+claude mcp add visgrep -- uvx visgrep mcp /path/to/reports
+```
+
+</details>
+
+<details>
+<summary><b>OpenCode</b> (<code>opencode.json</code>)</summary>
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "visgrep": {
+        "type": "local",
+        "command": ["uvx", "visgrep", "mcp", "/path/to/reports"]
+      }
+    }
+  }
+}
+```
+
+</details>
+
+<details>
+<summary><b>Cursor</b> (<code>.cursor/mcp.json</code>)</summary>
+
+```json
+{
+  "mcpServers": {
+    "visgrep": {
+      "command": "uvx",
+      "args": ["visgrep", "mcp", "/path/to/reports"]
+    }
+  }
+}
+```
+
+</details>
+
+<details>
+<summary><b>Hermes</b> (<code>~/.hermes/config.yaml</code>)</summary>
+
+```yaml
+mcp_servers:
+  visgrep:
+    command: "uvx"
+    args:
+      - "visgrep"
+      - "mcp"
+      - "/path/to/reports"
+```
+
+</details>
 
 ---
 

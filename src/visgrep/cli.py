@@ -10,7 +10,13 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from visgrep import __version__
-from visgrep.encoder import DEFAULT_MODEL_ID, LicenseViolationError, VisualEncoder
+from visgrep.encoder import (
+    DEFAULT_MODEL_ID,
+    LicenseViolationError,
+    ModelAccessError,
+    VisualEncoder,
+)
+from visgrep.mcp import serve_mcp_stdio
 from visgrep.preview import PreviewServer, serialize_search_response
 from visgrep.render import (
     DEFAULT_PATCH_BUDGET,
@@ -62,7 +68,7 @@ def build_parser() -> argparse.ArgumentParser:
     index_cmd.add_argument(
         "--model",
         default=DEFAULT_MODEL_ID,
-        help="Apache-2.0 visual retrieval model ID or local path.",
+        help=f"Apache-2.0 visual retrieval model ID or local path (default: {DEFAULT_MODEL_ID}).",
     )
     index_cmd.add_argument(
         "--device",
@@ -140,6 +146,22 @@ def build_parser() -> argparse.ArgumentParser:
     )
     info_cmd.add_argument("target", type=Path, nargs="?", default=Path("."), help="Target path.")
     info_cmd.add_argument("--json", action="store_true", help="Emit JSON output.")
+
+    mcp_cmd = subparsers.add_parser(
+        "mcp",
+        help="Run a local zero-dependency stdio MCP server for AI coding agents.",
+    )
+    mcp_cmd.add_argument("target", type=Path, help="PDF file or directory with a .visgrep index.")
+    mcp_cmd.add_argument(
+        "--model",
+        default=None,
+        help="Override query encoder model ID (defaults to index metadata).",
+    )
+    mcp_cmd.add_argument(
+        "--device",
+        default="auto",
+        help="Compute device: auto, cuda, mps, or cpu.",
+    )
 
     return parser
 
@@ -322,22 +344,7 @@ def _cmd_info(args: argparse.Namespace) -> int:
         stats = store.stats()
 
     if args.json:
-        payload = {
-            "index_dir": str(stats.index_dir),
-            "model_id": stats.model_id,
-            "dim": stats.dim,
-            "patch_budget": stats.patch_budget,
-            "num_files": stats.num_files,
-            "num_pages": stats.num_pages,
-            "total_patches": stats.total_patches,
-            "binary_bytes": stats.binary_bytes,
-            "sqlite_bytes": stats.sqlite_bytes,
-            "dead_bytes": stats.dead_bytes,
-            "bytes_per_page": round(stats.bytes_per_page, 1),
-            "fp32_equivalent_bytes": stats.fp32_equivalent_bytes,
-            "compression_ratio": round(stats.compression_ratio, 2),
-        }
-        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        print(json.dumps(stats.to_dict(), ensure_ascii=False, indent=2))
         return 0
 
     print(f"Index dir : {stats.index_dir}")
@@ -359,6 +366,13 @@ def _cmd_info(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_mcp(args: argparse.Namespace) -> int:
+    if not args.target.exists():
+        raise FileNotFoundError(f"Target path does not exist: {args.target}")
+    root = resolve_target_root(args.target)
+    return serve_mcp_stdio(root, model_id=args.model, device=args.device)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -376,7 +390,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _cmd_serve(args)
         if args.command == "info":
             return _cmd_info(args)
-    except (FileNotFoundError, ValueError, LicenseViolationError) as exc:
+        if args.command == "mcp":
+            return _cmd_mcp(args)
+    except (FileNotFoundError, ValueError, LicenseViolationError, ModelAccessError) as exc:
         print(f"[visgrep] Error: {exc}", file=sys.stderr)
         return 2
 

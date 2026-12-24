@@ -9,7 +9,7 @@ import gradio as gr
 import numpy as np
 from PIL import Image
 
-from visgrep.encoder import VisualEncoder
+from visgrep.encoder import DEFAULT_MODEL_ID, LicenseViolationError, ModelAccessError, VisualEncoder
 from visgrep.preview import focus_patch_scores, project_patch_heatmap
 from visgrep.render import render_pdf_pages, render_single_page
 from visgrep.search import compute_page_patch_scores, score_pages_hamming
@@ -25,8 +25,14 @@ except ImportError:
         return fn
 
 
-DEMO_MODEL_ID = "Qwen/Qwen3.5-0.8B"
+SAMPLE_DIR = Path(__file__).resolve().parent / "samples"
+DEMO_MODEL_ID = DEFAULT_MODEL_ID
 MAX_DEMO_PAGES = 20
+DEMO_EXAMPLES = [
+    [str(SAMPLE_DIR / "cn_gross_margin_report_scan.pdf"), "毛利率骤降柱状图", 3, 0.72],
+    [str(SAMPLE_DIR / "en_system_architecture.pdf"), "system architecture diagram", 3, 0.72],
+    [str(SAMPLE_DIR / "bilingual_financial_table.pdf"), "研发费用 R&D 多栏财务表", 3, 0.72],
+]
 _ENCODER: VisualEncoder | None = None
 
 
@@ -92,13 +98,16 @@ def run_visual_search(
     if not rendered:
         return [], "No readable pages found in this PDF."
 
-    encoder = _get_encoder()
-    encoded = encoder.encode_images([p.image for p in rendered])
-    packed_pages = [pack_binary(e.embeddings) for e in encoded]
-    packed_all = np.vstack(packed_pages)
-    starts = np.cumsum([0] + [p.shape[0] for p in packed_pages[:-1]], dtype=np.int64)
+    try:
+        encoder = _get_encoder()
+        encoded = encoder.encode_images([p.image for p in rendered])
+        packed_pages = [pack_binary(e.embeddings) for e in encoded]
+        packed_all = np.vstack(packed_pages)
+        starts = np.cumsum([0] + [p.shape[0] for p in packed_pages[:-1]], dtype=np.int64)
 
-    q_vec = encoder.encode_query(query)
+        q_vec = encoder.encode_query(query)
+    except (LicenseViolationError, ModelAccessError) as exc:
+        return [], f"Error: {exc}"
     q_packed = pack_binary(q_vec)
 
     t_search = time.perf_counter()
@@ -157,7 +166,9 @@ def build_app() -> gr.Blocks:
                 top_k = gr.Slider(1, 5, value=3, step=1, label="Top-K Pages")
                 opacity = gr.Slider(0.2, 1.0, value=0.72, step=0.05, label="Heatmap Intensity")
                 run_btn = gr.Button("Search Visually", variant="primary")
-                status_md = gr.Markdown("Upload a scanned PDF or chart deck to begin.")
+                status_md = gr.Markdown(
+                    "Click one of the built-in samples below (no upload needed) or upload your PDF."
+                )
             with gr.Column(scale=2):
                 gallery_out = gr.Gallery(
                     label="Matched Pages with Red-Gold Visual Grounding",
@@ -165,6 +176,17 @@ def build_app() -> gr.Blocks:
                     height="auto",
                     object_fit="contain",
                 )
+
+        gr.Examples(
+            label="One-Click Demo Samples (Zero Upload)",
+            examples=DEMO_EXAMPLES,
+            inputs=[pdf_in, query_in, top_k, opacity],
+            outputs=[gallery_out, status_md],
+            fn=run_visual_search,
+            cache_examples=False,
+            run_on_click=True,
+            examples_per_page=3,
+        )
 
         run_btn.click(
             fn=run_visual_search,
