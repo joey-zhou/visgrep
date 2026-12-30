@@ -20,8 +20,8 @@ RECOMMENDED_APACHE_MODELS = (
     "Qwen/Qwen3.5-0.8B",
     "Qwen/Qwen3.5-2B",
     "Qwen/Qwen3-VL-2B-Instruct",
-    "joey-zhou/colqwen35-nano-zh-0.8b",
-    "joey-zhou/colqwen35-nano-zh-2b",
+    "zzq980308/colqwen35-nano-zh-0.8b",
+    "zzq980308/colqwen35-nano-zh-2b",
 )
 
 # Non-commercial research checkpoints explicitly excluded by project licensing policy.

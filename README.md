@@ -40,7 +40,7 @@ Traditional PDF search tools (`pdfgrep`, OCR pipelines) break on **scanned contr
 
 ## 🚀 Quick Start
 
-> **Status (v0.2.0):** Zero-config indexing with public Apache-2.0 `Qwen/Qwen3.5-0.8B` (default), 1-bit Hamming MaxSim search, local red-gold heatmap preview workbench, and a pure-stdlib stdio MCP server (`visgrep mcp`) are ready out of the box. Companion distilled weights `joey-zhou/colqwen35-nano-zh-0.8b` (optional) are coming soon.
+> **Status (v0.2.0):** Zero-config indexing with public Apache-2.0 `Qwen/Qwen3.5-0.8B` (default), 1-bit Hamming MaxSim search, local red-gold heatmap preview workbench, and a pure-stdlib stdio MCP server (`visgrep mcp`) are ready out of the box. Companion distilled weights `zzq980308/colqwen35-nano-zh-0.8b` (optional) are coming soon.
 
 ```bash
 # Zero-setup CLI via uvx (defaults to public Apache-2.0 Qwen/Qwen3.5-0.8B)
@@ -137,7 +137,7 @@ mcp_servers:
 
 - **Zero-OCR Visual Understanding**: Directly embeds rendered PDF/PPT page images into late-interaction multi-vector patches — charts, tables, stamps, formulas, and scans work out of the box.
 - **11.5 KB/Page 1-bit Binary Index**: Bit-packed binary quantization turns 1,000 pages into ~11.5 MB on disk, enabling sub-second Hamming (`XOR + popcount`) MaxSim scoring even on CPU laptops.
-- **Commercial-Safe Bilingual `<2B` Companion Model**: Powered by Apache-2.0 visual encoders (`Qwen3.5-0.8B` / `2B` & companion distilled weights `joey-zhou/colqwen35-nano-zh`) — strong on both English and dense Chinese charts/tables with zero non-commercial license traps.
+- **Commercial-Safe Bilingual `<2B` Companion Model**: Powered by Apache-2.0 visual encoders (`Qwen3.5-0.8B` / `2B` & companion distilled weights `zzq980308/colqwen35-nano-zh`) — strong on both English and dense Chinese charts/tables with zero non-commercial license traps.
 - **Red-Gold Visual Patch Heatmap**: Click any CLI hit or open `--preview` to see the exact PDF page with a crisp red-gold similarity heatmap illuminating the matching bar chart, table cell, or diagram.
 - **100% Offline & Private**: Financial reports, legal contracts, and proprietary slides never leave your machine.
 
@@ -183,7 +183,7 @@ maturin develop --release -m crates/visgrep-core/Cargo.toml
 - [x] **M1**: Incremental PDF page renderer + Apache-2.0 visual encoder runner + 1-bit binary index (`~11KB/page`, 32× vs FP32) + fast Hamming MaxSim search (`29.1 ms` / 1,000 pages on CPU)
 - [x] **M2**: Focused patch-level similarity projection + zero-dependency local HTML5 Canvas red-gold heatmap workbench (`Heatmap / Split / Original`, thumbnail hits, `visgrep serve` / `--preview`)
 - [x] **M3 (Core & Tooling)**: Optional Rust PyO3/Rayon SIMD accelerator (`crates/visgrep-core`, **1.74 ms / 1K pages**, **13.37 ms / 10K pages**), 1-bit QAT distillation trainer (`training/train_colqwen35_qat.py`), HuggingFace Space demo app (`spaces/hf-demo/`), and README hero demo GIF
-- [ ] **M3 (Cloud Weights)**: Publish distilled Apache-2.0 bilingual weights `joey-zhou/colqwen35-nano-zh` (0.8B / 2B) and hosted HuggingFace Space live instance
+- [ ] **M3 (Cloud Weights)**: Publish distilled Apache-2.0 bilingual weights `zzq980308/colqwen35-nano-zh` (0.8B / 2B) and hosted HuggingFace Space live instance
 
 ---
 

@@ -61,7 +61,7 @@ def test_preview_server_serves_html_state_png_and_blocks_traversal(tmp_path: Pat
 
     initial_state = {
         "query": "gross margin chart",
-        "model_id": "joey-zhou/colqwen35-nano-zh-0.8b",
+        "model_id": "zzq980308/colqwen35-nano-zh-0.8b",
         "total_pages": 1,
         "elapsed_ms": 12.5,
         "hits": [

@@ -40,7 +40,7 @@
 
 ## 🚀 快速开始
 
-> **当前状态（v0.2.0）**：默认模型已切换为已公开的 Apache-2.0 `Qwen/Qwen3.5-0.8B`，支持零参数开箱即跑；内置 1-bit 二值索引、纯 CPU 29 ms 汉明 MaxSim、零依赖暗黑红金热力图预览台与纯标准库 stdio MCP Server（`visgrep mcp`）。配套蒸馏小模型 `joey-zhou/colqwen35-nano-zh-0.8b` 作为可选推荐模型将在后续发布。
+> **当前状态（v0.2.0）**：默认模型已切换为已公开的 Apache-2.0 `Qwen/Qwen3.5-0.8B`，支持零参数开箱即跑；内置 1-bit 二值索引、纯 CPU 29 ms 汉明 MaxSim、零依赖暗黑红金热力图预览台与纯标准库 stdio MCP Server（`visgrep mcp`）。配套蒸馏小模型 `zzq980308/colqwen35-nano-zh-0.8b` 作为可选推荐模型将在后续发布。
 
 ```bash
 # 通过 uvx 零安装直接运行（默认使用公开 Apache-2.0 模型 Qwen/Qwen3.5-0.8B）
@@ -137,7 +137,7 @@ mcp_servers:
 
 - **零 OCR 原生视觉检索**：直接将 PDF/PPT 页面渲染为图像并编码为多向量视觉 Patch，柱状图、流程图、公章扫描件、公式与跨栏表格开箱即搜。
 - **11.5 KB/页 极致 1-bit 压缩**：将浮点多向量二值打包，1,000 页复杂财报索引体积仅约 11.5 MB；结合位运算汉明距离（`XOR + popcount`），纯 CPU 笔记本也能亚秒级完成 MaxSim 精排。
-- **纯 Apache-2.0 中英双语 `<2B` 配套小模型**：基于 Apache-2.0 原生多模态底座（`Qwen3.5-0.8B / 2B`）及配套开源蒸馏权重 `joey-zhou/colqwen35-nano-zh`，彻底补齐开源轻量视觉检索在中文图表上的精度短板且 100% 商用无忧。
+- **纯 Apache-2.0 中英双语 `<2B` 配套小模型**：基于 Apache-2.0 原生多模态底座（`Qwen3.5-0.8B / 2B`）及配套开源蒸馏权重 `zzq980308/colqwen35-nano-zh`，彻底补齐开源轻量视觉检索在中文图表上的精度短板且 100% 商用无忧。
 - **原页红金热力图高亮**：支持终端直出页码与得分，加 `--preview` 立即弹出本地高亮原页，将查询词与页面视觉 Patch 的相似度投影为红金热力图，一眼锁定目标图表。
 - **100% 本地离线**：敏感财报、合同与内部 PPT 永不离开本机。
 
@@ -183,7 +183,7 @@ maturin develop --release -m crates/visgrep-core/Cargo.toml
 - [x] **M1**：增量 PDF 页面渲染 + Apache-2.0 视觉编码器运行器 + 1-bit 二值索引（`~11KB/页`，32× 压缩）+ 快速汉明 MaxSim 检索（纯 CPU 1,000 页约 `29.1 ms`）
 - [x] **M2**：聚焦式 Patch 相似度投影 + 零依赖本地 HTML5 Canvas 暗黑红金热力图预览工作台（支持缩略图导航、`Heatmap / Split / Original` 分屏对比、`visgrep serve` / `--preview`）
 - [x] **M3（核心扩展与工具链）**：可选 Rust PyO3/Rayon SIMD 加速核（`crates/visgrep-core`，**1,000 页 1.74 ms / 10,000 页 13.37 ms**）、纯 Apache-2.0 1-bit QAT 蒸馏训练脚本（`training/train_colqwen35_qat.py`）、免费 HuggingFace Space 零安装体验页工程（`spaces/hf-demo/`）与 README 首屏 16 秒高清对比 GIF
-- [ ] **M3（云端蒸馏与托管）**：在 Colab 上完成纯 Apache-2.0 中英双语小模型 `joey-zhou/colqwen35-nano-zh`（0.8B / 2B）蒸馏发布与在线 HF Space 托管上线
+- [ ] **M3（云端蒸馏与托管）**：在 Colab 上完成纯 Apache-2.0 中英双语小模型 `zzq980308/colqwen35-nano-zh`（0.8B / 2B）蒸馏发布与在线 HF Space 托管上线
 
 ---
 

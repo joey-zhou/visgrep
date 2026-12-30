@@ -45,8 +45,8 @@ def test_license_guard_blocks_non_commercial_models(bad_model: str) -> None:
 @pytest.mark.parametrize(
     "good_model",
     [
-        "joey-zhou/colqwen35-nano-zh-0.8b",
-        "joey-zhou/colqwen35-nano-zh-2b",
+        "zzq980308/colqwen35-nano-zh-0.8b",
+        "zzq980308/colqwen35-nano-zh-2b",
         "Qwen/Qwen3.5-0.8B",
         "Qwen/Qwen3.5-2B",
         "Qwen/Qwen3-VL-2B-Instruct",
@@ -149,7 +149,7 @@ def test_cli_parser_json_outputs_and_license_rejection(
 
 def test_default_model_and_hub_401_404_error_messages() -> None:
     assert DEFAULT_MODEL_ID == "Qwen/Qwen3.5-0.8B"
-    assert "joey-zhou/colqwen35-nano-zh-0.8b" in RECOMMENDED_APACHE_MODELS
+    assert "zzq980308/colqwen35-nano-zh-0.8b" in RECOMMENDED_APACHE_MODELS
 
     class _FakeResp:
         def __init__(self, status_code: int) -> None:
@@ -169,7 +169,7 @@ def test_default_model_and_hub_401_404_error_messages() -> None:
     # Wrapped cause chains from transformers must still resolve to readable hints.
     wrapped_401 = OSError("failed to load")
     wrapped_401.__cause__ = _FakeHttpError(401)
-    msg_401 = format_hub_access_error("joey-zhou/colqwen35-nano-zh-0.8b", wrapped_401)
+    msg_401 = format_hub_access_error("zzq980308/colqwen35-nano-zh-0.8b", wrapped_401)
     assert msg_401 is not None and "401" in msg_401 and "HF_TOKEN" in msg_401
     assert DEFAULT_MODEL_ID in msg_401
 

@@ -68,7 +68,7 @@ def test_incremental_store_mmap_readback_and_compaction(tmp_path: Path) -> None:
     assert len(discovered) == 2
 
     with BinaryIndexStore(root).open(create=True) as store:
-        store.set_meta(model_id="joey-zhou/colqwen35-nano-zh-0.8b", dim=128, patch_budget=720)
+        store.set_meta(model_id="zzq980308/colqwen35-nano-zh-0.8b", dim=128, patch_budget=720)
         plan1 = plan_incremental_changes(root, discovered, store.indexed_files())
         assert len(plan1.added) == 2
         assert not plan1.modified and not plan1.deleted
