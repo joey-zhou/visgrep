@@ -1,4 +1,4 @@
-"""Zero-Poppler PDF page rasterizer and incremental file change scanner."""
+"""Zero-Poppler PDF & image page rasterizer and incremental file change scanner."""
 
 from __future__ import annotations
 
@@ -9,12 +9,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pypdfium2 as pdfium
-from PIL import Image
+from PIL import Image, ImageOps
 
 DEFAULT_PATCH_BUDGET = 720
 # Qwen3-VL / Qwen3.5 merges 2x2 patches of 16px, yielding a 32px spatial token stride.
 DEFAULT_PATCH_STRIDE = 32
 SKIP_DIR_NAMES = {".visgrep", ".git", ".venv", "venv", "__pycache__"}
+SUPPORTED_IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".webp"})
+SUPPORTED_EXTENSIONS = frozenset({".pdf", *SUPPORTED_IMAGE_EXTENSIONS})
 
 
 @dataclass(frozen=True)
@@ -71,27 +73,54 @@ def resolve_target_root(target: Path) -> Path:
     return resolved
 
 
-def discover_pdfs(target: Path) -> tuple[Path, list[Path]]:
-    """Discover PDF files from a single file or recursively inside a directory."""
+def is_image_file(path: Path) -> bool:
+    """Return True if path has a supported standalone image extension."""
+    return path.suffix.lower() in SUPPORTED_IMAGE_EXTENSIONS
+
+
+def is_supported_file(path: Path) -> bool:
+    """Return True if path is a supported PDF or standalone image."""
+    return path.suffix.lower() in SUPPORTED_EXTENSIONS
+
+
+def _discover_by_extensions(
+    target: Path,
+    extensions: frozenset[str],
+    label: str,
+) -> tuple[Path, list[Path]]:
     resolved = target.resolve()
     if not resolved.exists():
         raise FileNotFoundError(f"Target path does not exist: {target}")
 
     if resolved.is_file():
-        if resolved.suffix.lower() != ".pdf":
-            raise ValueError(f"Only PDF files are supported, got: {resolved.name}")
+        if resolved.suffix.lower() not in extensions:
+            raise ValueError(f"Only {label} files are supported, got: {resolved.name}")
         return resolved.parent, [resolved]
 
-    pdfs: list[Path] = []
+    files: list[Path] = []
     for path in resolved.rglob("*"):
-        if not path.is_file() or path.suffix.lower() != ".pdf":
+        if not path.is_file() or path.suffix.lower() not in extensions:
             continue
         rel_parts = path.relative_to(resolved).parts[:-1]
         if any(part in SKIP_DIR_NAMES for part in rel_parts):
             continue
-        pdfs.append(path)
-    pdfs.sort(key=lambda p: p.relative_to(resolved).as_posix().lower())
-    return resolved, pdfs
+        files.append(path)
+    files.sort(key=lambda p: p.relative_to(resolved).as_posix().lower())
+    return resolved, files
+
+
+def discover_pdfs(target: Path) -> tuple[Path, list[Path]]:
+    """Discover PDF files from a single file or recursively inside a directory."""
+    return _discover_by_extensions(target, frozenset({".pdf"}), "PDF")
+
+
+def discover_documents(target: Path) -> tuple[Path, list[Path]]:
+    """Discover PDF and image (PNG/JPG/JPEG/WebP) files recursively under target."""
+    return _discover_by_extensions(
+        target,
+        SUPPORTED_EXTENSIONS,
+        "PDF or image (.png, .jpg, .jpeg, .webp)",
+    )
 
 
 def plan_incremental_changes(
@@ -208,14 +237,62 @@ def render_pdf_pages(
         doc.close()
 
 
-def render_single_page(pdf_path: Path, page_num: int, max_side: int = 1600) -> Image.Image:
-    """Render one 1-based PDF page at crisp preview resolution for the heatmap viewer."""
+def _open_rgb_image(image_path: Path) -> Image.Image:
+    """Open an image honoring EXIF orientation and compositing alpha onto white paper."""
+    with Image.open(image_path) as raw:
+        img = ImageOps.exif_transpose(raw)
+        if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
+            rgba = img.convert("RGBA")
+            bg = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
+            return Image.alpha_composite(bg, rgba).convert("RGB")
+        return img.convert("RGB")
+
+
+def render_image_page(
+    image_path: Path,
+    patch_budget: int = DEFAULT_PATCH_BUDGET,
+    patch_stride: int = DEFAULT_PATCH_STRIDE,
+) -> RenderedPage:
+    """Load and resize a single PNG/JPG/JPEG/WebP screenshot to `patch_budget`."""
+    image = _open_rgb_image(image_path)
+    pixel_w, pixel_h, grid_h, grid_w = compute_target_size(
+        float(image.width),
+        float(image.height),
+        patch_budget=patch_budget,
+        patch_stride=patch_stride,
+    )
+    if image.size != (pixel_w, pixel_h):
+        image = image.resize((pixel_w, pixel_h), Image.Resampling.LANCZOS)
+    return RenderedPage(page_num=1, image=image, grid_h=grid_h, grid_w=grid_w)
+
+
+def render_document_pages(
+    doc_path: Path,
+    patch_budget: int = DEFAULT_PATCH_BUDGET,
+    patch_stride: int = DEFAULT_PATCH_STRIDE,
+) -> Iterator[RenderedPage]:
+    """Rasterize a PDF or load a supported image as a stream of `RenderedPage` items."""
+    if is_image_file(doc_path):
+        yield render_image_page(doc_path, patch_budget=patch_budget, patch_stride=patch_stride)
+        return
+    yield from render_pdf_pages(doc_path, patch_budget=patch_budget, patch_stride=patch_stride)
+
+
+def render_single_page(file_path: Path, page_num: int, max_side: int = 1600) -> Image.Image:
+    """Render one 1-based PDF page (or page 1 of an image) at crisp preview resolution."""
     if page_num < 1:
         raise ValueError(f"page_num must be >= 1, got {page_num}")
-    doc = pdfium.PdfDocument(str(pdf_path))
+    if is_image_file(file_path):
+        if page_num != 1:
+            raise IndexError(f"Page {page_num} out of range (1..1) in {file_path.name}")
+        img = _open_rgb_image(file_path)
+        if max(img.size) > max_side:
+            img.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+        return img
+    doc = pdfium.PdfDocument(str(file_path))
     try:
         if page_num > len(doc):
-            raise IndexError(f"Page {page_num} out of range (1..{len(doc)}) in {pdf_path.name}")
+            raise IndexError(f"Page {page_num} out of range (1..{len(doc)}) in {file_path.name}")
         page = doc[page_num - 1]
         try:
             width_pt, height_pt = page.get_size()

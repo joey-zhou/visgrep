@@ -11,12 +11,19 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from visgrep.encoder import l2_normalize
+from visgrep.gallery import export_gallery
 from visgrep.preview import (
     PreviewServer,
+    compose_red_gold_overlay,
+    crop_evidence_region,
     extract_hot_regions,
     focus_patch_scores,
+    normalize_patch_scores,
     project_patch_heatmap,
 )
+from visgrep.search import SearchHit, SearchResponse
+from visgrep.store import PageRecord
 
 
 def test_project_patch_heatmap_boundaries_and_quadrant_accuracy() -> None:
@@ -53,6 +60,115 @@ def test_project_patch_heatmap_boundaries_and_quadrant_accuracy() -> None:
 
     with pytest.raises(ValueError):
         project_patch_heatmap(grid, 0, 10)
+
+
+def test_nan_inf_and_low_variance_protection() -> None:
+    # Aligns with colpali#434: non-finite or flat patch grids never emit NaN heatmaps.
+    all_nan = np.full((4, 4), np.nan, dtype=np.float32)
+    assert np.all(normalize_patch_scores(all_nan) == 0.0)
+    assert np.all(focus_patch_scores(all_nan) == 0.0)
+    assert np.all(project_patch_heatmap(all_nan, 20, 16) == 0.0)
+    assert extract_hot_regions(all_nan) == []
+
+    mixed = np.array(
+        [
+            [np.nan, -np.inf, 10.0],
+            [10.0, 20.0, np.inf],
+        ],
+        dtype=np.float32,
+    )
+    norm = normalize_patch_scores(mixed)
+    assert np.all(np.isfinite(norm))
+    assert float(norm.min()) == 0.0 and float(norm.max()) == 1.0
+    assert float(norm[0, 0]) == 0.0  # NaN collapses to minimum instead of fake hot peak.
+    assert float(norm[1, 2]) == 1.0
+    regions = extract_hot_regions(mixed)
+    assert all(np.isfinite(v) for reg in regions for v in reg.values())
+
+    low_var = np.full((6, 6), 128.0, dtype=np.float32)
+    low_var[0, 0] = 128.0 + 1e-7
+    assert np.all(normalize_patch_scores(low_var) == 0.0)
+
+    # Encoder L2 normalization must sanitize NaN/Inf/zero rows cleanly.
+    vecs = np.array(
+        [
+            [0.0, 0.0, 0.0],
+            [np.nan, 1.0, 2.0],
+            [np.inf, 0.0, -np.inf],
+            [3.0, 4.0, 0.0],
+        ],
+        dtype=np.float32,
+    )
+    unit = l2_normalize(vecs)
+    assert np.all(np.isfinite(unit))
+    assert np.allclose(unit[0], 0.0)
+    assert np.allclose(unit[2], 0.0)
+    assert np.allclose(np.linalg.norm(unit[3]), 1.0, atol=1e-6)
+
+
+def test_overlay_crop_and_static_gallery_export(tmp_path: Path) -> None:
+    img_path = tmp_path / "slide.png"
+    Image.new("RGB", (400, 300), color=(248, 248, 248)).save(img_path)
+
+    grid = np.zeros((4, 4), dtype=np.float32)
+    grid[2:, 2:] = 100.0
+    base_img = Image.open(img_path)
+    overlay = compose_red_gold_overlay(
+        base_img, grid, bbox={"x1": 0.5, "y1": 0.5, "x2": 1.0, "y2": 1.0}
+    )
+    assert overlay.mode == "RGB" and overlay.size == (400, 300)
+
+    cropped, rel_box, px_box = crop_evidence_region(
+        base_img,
+        {"x1": 0.5, "y1": 0.5, "x2": 1.0, "y2": 1.0},
+        padding=0.05,
+    )
+    assert rel_box["x1"] == pytest.approx(0.45)
+    assert rel_box["x2"] == 1.0 and rel_box["y2"] == 1.0
+    assert cropped.size == (px_box["x2"] - px_box["x1"], px_box["y2"] - px_box["y1"])
+
+    with pytest.raises(ValueError, match="padding"):
+        crop_evidence_region(
+            base_img, {"x1": 0.1, "y1": 0.1, "x2": 0.5, "y2": 0.5}, padding=float("nan")
+        )
+
+    hit = SearchHit(
+        page=PageRecord(
+            page_id=1,
+            rel_path="slide.png",
+            file_sha256="abc",
+            page_num=1,
+            grid_h=4,
+            grid_w=4,
+            num_patches=16,
+            byte_offset=0,
+            byte_length=256,
+        ),
+        score=256.0,
+        patch_scores=grid,
+    )
+    out_dir = tmp_path / "gallery"
+    query = "</script><img src=x onerror=alert(1)> 柱状图"
+    result = export_gallery(
+        tmp_path,
+        out_dir,
+        query,
+        "Qwen/Qwen3.5-0.8B",
+        SearchResponse(hits=[hit], total_pages=1, elapsed_ms=4.2),
+        title="Demo <Gallery>",
+    )
+    assert result.index_html.is_file() and result.data_json.is_file()
+    data = json.loads(result.data_json.read_text(encoding="utf-8"))
+    assert data["hits"][0]["original_image"] == "assets/hit_01_orig.png"
+    assert (out_dir / data["hits"][0]["heatmap_image"]).is_file()
+    assert (out_dir / data["hits"][0]["crop_image"]).is_file()
+    # No absolute local paths leaked into shareable metadata.
+    assert str(tmp_path) not in result.data_json.read_text(encoding="utf-8")
+
+    html_text = result.index_html.read_text(encoding="utf-8")
+    assert "Demo &lt;Gallery&gt;" in html_text
+    assert "<\\/script>" in html_text
+    assert "</script><img" not in html_text
 
 
 def test_preview_server_serves_html_state_png_and_blocks_traversal(tmp_path: Path) -> None:

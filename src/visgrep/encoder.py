@@ -245,10 +245,18 @@ def build_orthogonal_projection(hidden_size: int, out_dim: int, seed_key: str) -
 
 
 def l2_normalize(vectors: np.ndarray) -> np.ndarray:
-    """Row-wise L2 normalization in float32 with zero-norm protection."""
-    arr = np.asarray(vectors, dtype=np.float32)
+    """Row-wise L2 normalization in float32 with NaN/Inf and zero-norm protection."""
+    arr = np.nan_to_num(
+        np.asarray(vectors, dtype=np.float32),
+        nan=0.0,
+        posinf=0.0,
+        neginf=0.0,
+    )
     norms = np.linalg.norm(arr, axis=-1, keepdims=True)
-    return arr / np.maximum(norms, 1e-8)
+    # Guard against float16 overflow/underflow rows whose norm is zero or non-finite.
+    valid = np.isfinite(norms) & (norms > 1e-8)
+    safe_norms = np.where(valid, norms, 1.0)
+    return np.where(valid, arr / safe_norms, 0.0).astype(np.float32)
 
 
 class VisualEncoder:
@@ -406,7 +414,14 @@ class VisualEncoder:
 
     def _project(self, hidden: np.ndarray) -> np.ndarray:
         assert self._proj_weight is not None
-        out = hidden.astype(np.float32, copy=False) @ self._proj_weight
+        # Sanitize before matmul so one non-finite float16 activation cannot poison a whole row.
+        clean = np.nan_to_num(
+            hidden.astype(np.float32, copy=False),
+            nan=0.0,
+            posinf=0.0,
+            neginf=0.0,
+        )
+        out = clean @ self._proj_weight
         if self._proj_bias is not None:
             out = out + self._proj_bias
         return l2_normalize(out)

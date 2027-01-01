@@ -7,7 +7,7 @@ import json
 import threading
 import webbrowser
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
@@ -16,25 +16,40 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 import numpy as np
+from PIL import Image, ImageDraw
 
-from visgrep.render import render_page_thumbnail, render_single_page
+from visgrep.render import (
+    SUPPORTED_EXTENSIONS,
+    render_page_thumbnail,
+    render_single_page,
+)
 from visgrep.search import SearchResponse
 
 
 def normalize_patch_scores(patch_scores: np.ndarray) -> np.ndarray:
-    """Normalize a 2D patch score grid to `[0.0, 1.0]` float32.
+    """Normalize a 2D patch score grid to `[0.0, 1.0]` float32 without emitting NaNs.
 
-    Constant grids map to all zeros rather than dividing by zero and emitting NaNs.
+    Matches the numerical guard pattern from colpali#434: non-finite entries are sanitized
+    and constant or sub-noise grids collapse cleanly to all zeros.
     """
     arr = np.asarray(patch_scores, dtype=np.float32)
     if arr.ndim != 2 or arr.shape[0] == 0 or arr.shape[1] == 0:
         raise ValueError(f"Expected non-empty 2D patch_scores, got shape {arr.shape}")
-    lo = float(arr.min())
-    hi = float(arr.max())
-    span = hi - lo
-    if span <= 1e-8:
+    finite_mask = np.isfinite(arr)
+    if not np.any(finite_mask):
         return np.zeros_like(arr, dtype=np.float32)
-    return np.clip((arr - lo) / span, 0.0, 1.0).astype(np.float32)
+    finite_vals = arr[finite_mask]
+    lo = float(finite_vals.min())
+    hi = float(finite_vals.max())
+    span = hi - lo
+    if not np.isfinite(span) or span <= 1e-6:
+        return np.zeros_like(arr, dtype=np.float32)
+    # Replace NaN with finite minimum so corrupted cells never appear as false hot peaks.
+    clean = np.where(np.isnan(arr), lo, np.clip(arr, lo, hi)).astype(np.float64)
+    norm = (clean - lo) / span
+    return np.nan_to_num(np.clip(norm, 0.0, 1.0), nan=0.0, posinf=1.0, neginf=0.0).astype(
+        np.float32
+    )
 
 
 def focus_patch_scores(
@@ -104,7 +119,12 @@ def extract_hot_regions(
 ) -> list[dict[str, float]]:
     """Extract top normalized bounding boxes `[0, 1]` around high-scoring patch clusters."""
     focused = focus_patch_scores(patch_scores)
-    raw = np.asarray(patch_scores, dtype=np.float32)
+    raw = np.nan_to_num(
+        np.asarray(patch_scores, dtype=np.float32),
+        nan=0.0,
+        posinf=0.0,
+        neginf=0.0,
+    )
     grid_h, grid_w = focused.shape
     if float(focused.max()) <= 0.0:
         return []
@@ -190,6 +210,111 @@ def serialize_search_response(
     }
 
 
+def compose_red_gold_overlay(
+    page_img: Image.Image,
+    patch_scores: np.ndarray,
+    *,
+    opacity: float = 0.72,
+    bbox: Mapping[str, float] | None = None,
+) -> Image.Image:
+    """Composite a focused red-gold bilinear heatmap (and optional bbox) onto a page image."""
+    base = page_img.convert("RGBA")
+    w, h = base.size
+    focused = focus_patch_scores(patch_scores)
+    hm = project_patch_heatmap(focused, w, h)
+
+    rgba = np.zeros((h, w, 4), dtype=np.uint8)
+    mask = hm > 0.12
+    t = np.clip((hm - 0.12) / 0.88, 0.0, 1.0)
+
+    r = np.where(t < 0.42, 165 + 75 * (t / 0.42), np.where(t < 0.78, 248, 255))
+    g = np.where(
+        t < 0.42,
+        22 + 44 * (t / 0.42),
+        np.where(t < 0.78, 66 + 114 * ((t - 0.42) / 0.36), 180 + 68 * ((t - 0.78) / 0.22)),
+    )
+    b = np.where(
+        t < 0.42,
+        24 + 8 * (t / 0.42),
+        np.where(t < 0.78, 32 * (1.0 - (t - 0.42) / 0.36), 12 + 120 * ((t - 0.78) / 0.22)),
+    )
+    alpha = np.where(mask, np.clip(255.0 * np.power(t, 0.92) * opacity, 0, 255), 0)
+
+    rgba[..., 0] = np.clip(r, 0, 255).astype(np.uint8)
+    rgba[..., 1] = np.clip(g, 0, 255).astype(np.uint8)
+    rgba[..., 2] = np.clip(b, 0, 255).astype(np.uint8)
+    rgba[..., 3] = alpha.astype(np.uint8)
+
+    merged = Image.alpha_composite(base, Image.fromarray(rgba, mode="RGBA")).convert("RGB")
+    if bbox is not None:
+        draw = ImageDraw.Draw(merged)
+        x1 = int(round(max(0.0, min(1.0, float(bbox["x1"]))) * w))
+        y1 = int(round(max(0.0, min(1.0, float(bbox["y1"]))) * h))
+        x2 = int(round(max(0.0, min(1.0, float(bbox["x2"]))) * w))
+        y2 = int(round(max(0.0, min(1.0, float(bbox["y2"]))) * h))
+        if x2 > x1 and y2 > y1:
+            line_w = max(2, round(w / 420))
+            draw.rectangle(
+                (x1, y1, max(x1, x2 - 1), max(y1, y2 - 1)), outline="#f59e0b", width=line_w
+            )
+    return merged
+
+
+def crop_evidence_region(
+    page_img: Image.Image,
+    bbox: Mapping[str, float],
+    *,
+    padding: float = 0.04,
+) -> tuple[Image.Image, dict[str, float], dict[str, int]]:
+    """Crop a high-res evidence patch from `page_img` using a normalized `[0, 1]` bbox."""
+    if not (0.0 <= padding <= 0.25):
+        raise ValueError(f"padding must be in [0.0, 0.25], got {padding}")
+    w, h = page_img.size
+    x1 = max(0.0, min(1.0, float(bbox["x1"]) - padding))
+    y1 = max(0.0, min(1.0, float(bbox["y1"]) - padding))
+    x2 = max(0.0, min(1.0, float(bbox["x2"]) + padding))
+    y2 = max(0.0, min(1.0, float(bbox["y2"]) + padding))
+
+    px1 = max(0, min(w - 1, int(np.floor(x1 * w))))
+    py1 = max(0, min(h - 1, int(np.floor(y1 * h))))
+    px2 = max(px1 + 1, min(w, int(np.ceil(x2 * w))))
+    py2 = max(py1 + 1, min(h, int(np.ceil(y2 * h))))
+
+    cropped = page_img.crop((px1, py1, px2, py2)).convert("RGB")
+    rel_out = {
+        "x1": round(px1 / w, 4),
+        "y1": round(py1 / h, 4),
+        "x2": round(px2 / w, 4),
+        "y2": round(py2 / h, 4),
+    }
+    px_out = {"x1": px1, "y1": py1, "x2": px2, "y2": py2}
+    return cropped, rel_out, px_out
+
+
+def resolve_safe_document(root_dir: Path, rel_path: str) -> Path:
+    """Resolve a PDF or image path strictly under `root_dir`, blocking traversal."""
+    root_resolved = root_dir.resolve()
+    candidate = (root_resolved / rel_path).resolve()
+    try:
+        candidate.relative_to(root_resolved)
+    except ValueError as exc:
+        raise PermissionError(f"Path escapes index root: {rel_path}") from exc
+    if not candidate.is_file() or candidate.suffix.lower() not in SUPPORTED_EXTENSIONS:
+        raise FileNotFoundError(f"Indexed document not found under index root: {rel_path}")
+    return candidate
+
+
+def resolve_safe_dir(root_dir: Path, rel_dir: str) -> Path:
+    """Resolve a target directory strictly inside `root_dir`, blocking traversal."""
+    root_resolved = root_dir.resolve()
+    candidate = (root_resolved / rel_dir).resolve()
+    try:
+        candidate.relative_to(root_resolved)
+    except ValueError as exc:
+        raise PermissionError(f"Directory escapes index root: {rel_dir}") from exc
+    return candidate
+
+
 def resolve_safe_pdf(root_dir: Path, rel_path: str) -> Path:
     """Resolve `rel_path` strictly under `root_dir`, rejecting traversal outside the root."""
     root_resolved = root_dir.resolve()
@@ -264,11 +389,11 @@ class PreviewServer:
                 page_raw = (qs.get("page") or ["1"])[0]
                 try:
                     page_num = int(page_raw)
-                    pdf_path = resolve_safe_pdf(parent.root_dir, rel_file)
+                    doc_path = resolve_safe_document(parent.root_dir, rel_file)
                     img = (
-                        render_page_thumbnail(pdf_path, page_num)
+                        render_page_thumbnail(doc_path, page_num)
                         if thumbnail
-                        else render_single_page(pdf_path, page_num)
+                        else render_single_page(doc_path, page_num)
                     )
                 except PermissionError as exc:
                     self._send_json(HTTPStatus.FORBIDDEN, {"error": str(exc)})

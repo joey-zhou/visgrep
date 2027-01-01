@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "visgrep"
-version = "0.2.0"
-description = "Zero-OCR local visual grep for scanned PDFs, financial charts & slides with 11.5KB/page 1-bit indexing."
+version = "0.3.0"
+description = "Zero-OCR local visual grep for scanned PDFs, charts, screenshots & slides with 11.5KB/page 1-bit indexing."
 readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.11"

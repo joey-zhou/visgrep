@@ -196,12 +196,16 @@ def test_mcp_stdio_protocol_tools_and_error_handling(
 ) -> None:
     pdf_path = tmp_path / "deck.pdf"
     Image.new("RGB", (480, 320), color=(245, 245, 245)).save(pdf_path, "PDF")
+    img_path = tmp_path / "chart.png"
+    Image.new("RGB", (480, 320), color=(230, 240, 250)).save(img_path, "PNG")
 
     rng = np.random.default_rng(17)
     page_vec = rng.standard_normal((16, 128), dtype=np.float32)
+    flat_vec = np.ones((16, 128), dtype=np.float32)
     with BinaryIndexStore(tmp_path).open(create=True) as store:
         store.set_meta(model_id=DEFAULT_MODEL_ID, dim=128, patch_budget=720)
         store.upsert_file_pages("deck.pdf", "cafebabe", [(1, 4, 4, pack_binary(page_vec))])
+        store.upsert_file_pages("chart.png", "feedface", [(1, 4, 4, pack_binary(flat_vec))])
 
     parser = cli.build_parser()
     parsed = parser.parse_args(["mcp", str(tmp_path), "--device", "cpu"])
@@ -229,7 +233,12 @@ def test_mcp_stdio_protocol_tools_and_error_handling(
     listed = server.handle_message({"jsonrpc": "2.0", "id": 3, "method": "tools/list"})
     assert listed is not None
     tool_names = [t["name"] for t in listed["result"]["tools"]]
-    assert tool_names == ["visgrep_search", "visgrep_info", "visgrep_render_page"]
+    assert tool_names == [
+        "visgrep_search",
+        "visgrep_info",
+        "visgrep_render_page",
+        "visgrep_crop_evidence",
+    ]
 
     info_res = server.handle_message(
         {
@@ -241,7 +250,21 @@ def test_mcp_stdio_protocol_tools_and_error_handling(
     )
     assert info_res is not None and info_res["result"]["isError"] is False
     info_data = json.loads(info_res["result"]["content"][0]["text"])
-    assert info_data["num_pages"] == 1 and info_data["model_id"] == DEFAULT_MODEL_ID
+    assert info_data["num_pages"] == 2 and info_data["model_id"] == DEFAULT_MODEL_ID
+
+    # Standalone indexed image files are also renderable through visgrep_render_page.
+    img_render = server.handle_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 41,
+            "method": "tools/call",
+            "params": {
+                "name": "visgrep_render_page",
+                "arguments": {"file": "chart.png", "page": 1, "max_side": 320},
+            },
+        }
+    )
+    assert img_render is not None and img_render["result"]["isError"] is False
 
     render_res = server.handle_message(
         {
@@ -339,6 +362,71 @@ def test_mcp_stdio_protocol_tools_and_error_handling(
     )
     assert denied is not None and denied["result"]["isError"] is True
     assert "HTTP 401" in denied["result"]["content"][0]["text"]
+
+    # visgrep_crop_evidence crops hot regions, writes optional overlay, and blocks traversal.
+    monkeypatch.setattr(VisualEncoder, "encode_query", lambda self, q: page_vec[:2])
+    crop_res = server.handle_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "tools/call",
+            "params": {
+                "name": "visgrep_crop_evidence",
+                "arguments": {
+                    "query": "bar chart",
+                    "top_k": 1,
+                    "padding": 0.04,
+                    "include_overlay": True,
+                },
+            },
+        }
+    )
+    assert crop_res is not None and crop_res["result"]["isError"] is False
+    crop_data = json.loads(crop_res["result"]["content"][0]["text"])
+    assert len(crop_data["crops"]) == 1
+    first_crop = crop_data["crops"][0]
+    assert first_crop["file"] == "deck.pdf"
+    assert Path(first_crop["crop_path"]).is_file()
+    assert Path(first_crop["overlay_path"]).is_file()
+    assert 0.0 <= first_crop["bbox_rel"]["x1"] < first_crop["bbox_rel"]["x2"] <= 1.0
+
+    # Constant-vector page has no hot cluster and must fall back cleanly to full-page crop.
+    monkeypatch.setattr(VisualEncoder, "encode_query", lambda self, q: flat_vec[:2])
+    flat_crop = server.handle_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 12,
+            "method": "tools/call",
+            "params": {"name": "visgrep_crop_evidence", "arguments": {"query": "blank"}},
+        }
+    )
+    assert flat_crop is not None and flat_crop["result"]["isError"] is False
+    flat_data = json.loads(flat_crop["result"]["content"][0]["text"])
+    assert flat_data["crops"][0]["file"] == "chart.png"
+    assert flat_data["crops"][0]["fallback_full_page"] is True
+
+    bad_out = server.handle_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 13,
+            "method": "tools/call",
+            "params": {
+                "name": "visgrep_crop_evidence",
+                "arguments": {"query": "x", "output_dir": "../escape"},
+            },
+        }
+    )
+    assert bad_out is not None and bad_out["result"]["isError"] is True
+
+    # CLI export-gallery emits a static zero-backend folder with JSON summary.
+    gallery_dir = tmp_path / "share_gallery"
+    rc_gallery = cli.main(
+        ["export-gallery", str(tmp_path), "blank", "-o", str(gallery_dir), "-k", "1", "--json"]
+    )
+    assert rc_gallery == 0
+    assert (gallery_dir / "index.html").is_file()
+    assert (gallery_dir / "data.json").is_file()
+    assert (gallery_dir / "assets" / "hit_01_heat.png").is_file()
 
 
 @pytest.mark.slow

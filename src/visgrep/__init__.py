@@ -24,4 +24,4 @@ __all__ = [
     "project_patch_heatmap",
     "search_index",
 ]
-__version__ = "0.2.0"
+__version__ = "0.3.0"

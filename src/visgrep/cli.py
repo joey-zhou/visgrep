@@ -16,13 +16,14 @@ from visgrep.encoder import (
     ModelAccessError,
     VisualEncoder,
 )
+from visgrep.gallery import export_gallery
 from visgrep.mcp import serve_mcp_stdio
 from visgrep.preview import PreviewServer, serialize_search_response
 from visgrep.render import (
     DEFAULT_PATCH_BUDGET,
-    discover_pdfs,
+    discover_documents,
     plan_incremental_changes,
-    render_pdf_pages,
+    render_document_pages,
     resolve_target_root,
 )
 from visgrep.search import search_index
@@ -62,9 +63,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     index_cmd = subparsers.add_parser(
         "index",
-        help="Build or incrementally update a compact 1-bit visual index for PDFs.",
+        help="Build or incrementally update a 1-bit visual index for PDFs and images.",
     )
-    index_cmd.add_argument("target", type=Path, help="PDF file or directory to index.")
+    index_cmd.add_argument(
+        "target",
+        type=Path,
+        help="PDF/image file or directory (.pdf, .png, .jpg, .jpeg, .webp).",
+    )
     index_cmd.add_argument(
         "--model",
         default=DEFAULT_MODEL_ID,
@@ -151,7 +156,11 @@ def build_parser() -> argparse.ArgumentParser:
         "mcp",
         help="Run a local zero-dependency stdio MCP server for AI coding agents.",
     )
-    mcp_cmd.add_argument("target", type=Path, help="PDF file or directory with a .visgrep index.")
+    mcp_cmd.add_argument(
+        "target",
+        type=Path,
+        help="PDF/image file or directory with a .visgrep index.",
+    )
     mcp_cmd.add_argument(
         "--model",
         default=None,
@@ -163,12 +172,57 @@ def build_parser() -> argparse.ArgumentParser:
         help="Compute device: auto, cuda, mps, or cpu.",
     )
 
+    gallery_cmd = subparsers.add_parser(
+        "export-gallery",
+        help="Export search hits and red-gold heatmaps as a static zero-backend HTML/PNG folder.",
+    )
+    gallery_cmd.add_argument("target", type=Path, help="Indexed PDF/image file or directory.")
+    gallery_cmd.add_argument("query", help="Natural language visual query (EN / ZH).")
+    gallery_cmd.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        default=Path("visgrep-gallery"),
+        help="Output directory for index.html, data.json, and assets/*.png.",
+    )
+    gallery_cmd.add_argument("-k", "--top-k", type=int, default=6, help="Number of hits to export.")
+    gallery_cmd.add_argument("--title", default=None, help="Custom gallery HTML page title.")
+    gallery_cmd.add_argument(
+        "--opacity",
+        type=float,
+        default=0.72,
+        help="Red-gold heatmap intensity (0.1-1.0).",
+    )
+    gallery_cmd.add_argument(
+        "--max-side",
+        type=int,
+        default=1400,
+        help="Maximum exported PNG width or height in pixels (256-3200).",
+    )
+    gallery_cmd.add_argument(
+        "--padding",
+        type=float,
+        default=0.04,
+        help="Relative margin around each cropped hot region (0.0-0.25).",
+    )
+    gallery_cmd.add_argument(
+        "--model",
+        default=None,
+        help="Override query encoder model ID (defaults to index metadata).",
+    )
+    gallery_cmd.add_argument(
+        "--device",
+        default="auto",
+        help="Compute device: auto, cuda, mps, or cpu.",
+    )
+    gallery_cmd.add_argument("--json", action="store_true", help="Emit JSON export summary.")
+
     return parser
 
 
 def _cmd_index(args: argparse.Namespace) -> int:
     t0 = time.perf_counter()
-    root, pdfs = discover_pdfs(args.target)
+    root, docs = discover_documents(args.target)
     encoder = VisualEncoder(
         model_id=args.model,
         patch_budget=args.patch_budget,
@@ -190,7 +244,7 @@ def _cmd_index(args: argparse.Namespace) -> int:
             dim=encoder.dim,
             patch_budget=args.patch_budget,
         )
-        plan = plan_incremental_changes(root, pdfs, store.indexed_files())
+        plan = plan_incremental_changes(root, docs, store.indexed_files())
 
         if not plan.has_changes:
             stats = store.stats()
@@ -205,7 +259,7 @@ def _cmd_index(args: argparse.Namespace) -> int:
 
         encoded_pages_count = 0
         for entry in plan.to_index:
-            rendered = list(render_pdf_pages(entry.abs_path, patch_budget=args.patch_budget))
+            rendered = list(render_document_pages(entry.abs_path, patch_budget=args.patch_budget))
             if not rendered:
                 continue
             encoded = encoder.encode_images([p.image for p in rendered])
@@ -373,6 +427,35 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
     return serve_mcp_stdio(root, model_id=args.model, device=args.device)
 
 
+def _cmd_export_gallery(args: argparse.Namespace) -> int:
+    root = resolve_target_root(args.target)
+    with BinaryIndexStore(root).open(create=False) as store:
+        model_id = args.model or store.model_id or DEFAULT_MODEL_ID
+        encoder = VisualEncoder(model_id=model_id, dim=store.dim, device=args.device)
+        query_vecs = encoder.encode_query(args.query)
+        response = search_index(store, query_vecs, top_k=args.top_k)
+
+    result = export_gallery(
+        root,
+        args.output,
+        args.query,
+        model_id,
+        response,
+        title=args.title,
+        opacity=args.opacity,
+        max_side=args.max_side,
+        padding=args.padding,
+    )
+    if args.json:
+        print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+    else:
+        print(
+            f"[visgrep] Exported static gallery ({result.num_hits} hits / "
+            f"{result.total_pages} pages) -> {result.index_html}"
+        )
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -392,7 +475,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _cmd_info(args)
         if args.command == "mcp":
             return _cmd_mcp(args)
-    except (FileNotFoundError, ValueError, LicenseViolationError, ModelAccessError) as exc:
+        if args.command == "export-gallery":
+            return _cmd_export_gallery(args)
+    except (
+        FileNotFoundError,
+        PermissionError,
+        ValueError,
+        LicenseViolationError,
+        ModelAccessError,
+    ) as exc:
         print(f"[visgrep] Error: {exc}", file=sys.stderr)
         return 2
 

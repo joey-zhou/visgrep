@@ -5,15 +5,19 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
+import pytest
 from PIL import Image
 
 from visgrep.render import (
     DEFAULT_PATCH_BUDGET,
     DEFAULT_PATCH_STRIDE,
     compute_target_size,
+    discover_documents,
     discover_pdfs,
     plan_incremental_changes,
+    render_document_pages,
     render_pdf_pages,
+    render_single_page,
 )
 from visgrep.search import search_index
 from visgrep.store import BinaryIndexStore, pack_binary
@@ -120,3 +124,57 @@ def test_incremental_store_mmap_readback_and_compaction(tmp_path: Path) -> None:
         assert len(res.hits) == 1
         assert res.hits[0].page.rel_path == "a.pdf"
         assert res.hits[0].score == 4 * 128.0
+
+
+def test_mixed_pdf_and_image_discovery_rendering_and_index(tmp_path: Path) -> None:
+    mixed = tmp_path / "mixed"
+    mixed.mkdir()
+    _make_pdf(mixed / "deck.pdf", [(240, 240, 240), (220, 220, 220)])
+    # Transparent PNG must composite onto white background instead of turning black.
+    rgba = Image.new("RGBA", (640, 360), color=(0, 0, 0, 0))
+    rgba.save(mixed / "arch.PNG")
+    Image.new("RGB", (800, 600), color=(20, 90, 180)).save(mixed / "chart.jpg", "JPEG")
+    Image.new("RGB", (500, 400), color=(180, 50, 50)).save(mixed / "table.jpeg", "JPEG")
+    Image.new("RGB", (600, 400), color=(40, 160, 80)).save(mixed / "slide.webp", "WEBP")
+    (mixed / "notes.txt").write_text("ignore me", encoding="utf-8")
+    (mixed / ".git").mkdir()
+    Image.new("RGB", (100, 100), color=(0, 0, 0)).save(mixed / ".git" / "skip.png")
+
+    root, docs = discover_documents(mixed)
+    rels = [p.relative_to(root).as_posix() for p in docs]
+    assert rels == ["arch.PNG", "chart.jpg", "deck.pdf", "slide.webp", "table.jpeg"]
+
+    # Legacy PDF-only API stays strictly PDF-only.
+    _, pdfs = discover_pdfs(mixed)
+    assert [p.name for p in pdfs] == ["deck.pdf"]
+
+    # Single-image discovery and rendering bounds.
+    _, single = discover_documents(mixed / "chart.jpg")
+    assert len(single) == 1
+    rendered_img = list(render_document_pages(mixed / "arch.PNG", patch_budget=720))
+    assert len(rendered_img) == 1 and rendered_img[0].page_num == 1
+    assert rendered_img[0].image.mode == "RGB"
+    assert rendered_img[0].image.getpixel((0, 0)) == (255, 255, 255)
+    assert rendered_img[0].grid_h * rendered_img[0].grid_w <= 720
+
+    with pytest.raises(IndexError):
+        render_single_page(mixed / "chart.jpg", page_num=2)
+
+    # Mixed PDF + images share one 1-bit index seamlessly.
+    rng = np.random.default_rng(77)
+    with BinaryIndexStore(root).open(create=True) as store:
+        store.set_meta(model_id="Qwen/Qwen3.5-0.8B", dim=128, patch_budget=720)
+        plan = plan_incremental_changes(root, docs, store.indexed_files())
+        assert len(plan.added) == 5
+        vec_chart = pack_binary(rng.standard_normal((16, 128), dtype=np.float32))
+        for entry in plan.added:
+            vec = (
+                vec_chart
+                if entry.rel_path == "chart.jpg"
+                else pack_binary(rng.standard_normal((16, 128), dtype=np.float32))
+            )
+            store.upsert_file_pages(entry.rel_path, entry.sha256, [(1, 4, 4, vec)])
+
+        res = search_index(store, vec_chart[:3], top_k=2)
+        assert res.hits[0].page.rel_path == "chart.jpg"
+        assert res.hits[0].score == 3 * 128.0

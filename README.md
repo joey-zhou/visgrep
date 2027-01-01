@@ -40,10 +40,10 @@ Traditional PDF search tools (`pdfgrep`, OCR pipelines) break on **scanned contr
 
 ## 🚀 Quick Start
 
-> **Status (v0.2.0):** Zero-config indexing with public Apache-2.0 `Qwen/Qwen3.5-0.8B` (default), 1-bit Hamming MaxSim search, local red-gold heatmap preview workbench, and a pure-stdlib stdio MCP server (`visgrep mcp`) are ready out of the box. Companion distilled weights `zzq980308/colqwen35-nano-zh-0.8b` (optional) are coming soon.
+> **Status (v0.3.0):** Zero-config mixed indexing for PDFs & images (`.pdf`, `.png`, `.jpg`, `.jpeg`, `.webp`) with public Apache-2.0 `Qwen/Qwen3.5-0.8B` (default), NaN-safe heatmaps, 1-bit Hamming MaxSim search, local red-gold heatmap workbench, pure-stdlib stdio MCP server with `visgrep_crop_evidence`, and zero-backend static gallery export (`visgrep export-gallery`). Companion distilled weights `zzq980308/colqwen35-nano-zh-0.8b` (optional) are coming soon.
 
 ```bash
-# Zero-setup CLI via uvx (defaults to public Apache-2.0 Qwen/Qwen3.5-0.8B)
+# Zero-setup CLI via uvx (indexes PDFs + PNG/JPG/WebP screenshots in one unified index)
 uvx visgrep index ./reports
 
 # Visual search with instant browser red-gold heatmap preview
@@ -51,6 +51,9 @@ uvx visgrep search ./reports "Q3 gross margin drop bar chart" --preview
 
 # Search scanned bilingual PDFs and output structured JSON hits
 uvx visgrep search ./contracts "违约金赔付比例条款" --top-k 5 --json
+
+# Export hits + red-gold heatmaps as a static HTML/PNG gallery (GitHub Pages / HF Static Space)
+uvx visgrep export-gallery ./reports "Q3 gross margin bar chart" -o ./gallery --top-k 6
 
 # Launch the zero-dependency interactive heatmap workbench
 uvx visgrep serve ./reports --port 8765
@@ -66,11 +69,12 @@ uvx visgrep info ./reports
 
 ## 🤖 MCP Server (AI Agent Integration)
 
-`visgrep mcp <target>` runs a lightweight, **pure Python stdlib** JSON-RPC 2.0 MCP server over `stdio` exposing three tools:
+`visgrep mcp <target>` runs a lightweight, **pure Python stdlib** JSON-RPC 2.0 MCP server over `stdio` exposing four tools:
 
 - `visgrep_search` — zero-OCR visual search returning ranked hits + normalized hot-region bounding boxes
 - `visgrep_info` — index model, page count, binary footprint, and compression ratio
-- `visgrep_render_page` — renders a matched page as a base64 PNG image (`image/png`) for multimodal inspection
+- `visgrep_render_page` — renders a matched PDF page or indexed image as a base64 PNG image (`image/png`) for multimodal inspection
+- `visgrep_crop_evidence` — locates the top red-gold heatmap bounding box for a query, saves a high-res cropped evidence PNG (and optional heatmap overlay PNG) to disk, and returns structured paths + relative coordinates to save vision tokens
 
 <details>
 <summary><b>Claude Code</b></summary>
@@ -183,6 +187,7 @@ maturin develop --release -m crates/visgrep-core/Cargo.toml
 - [x] **M1**: Incremental PDF page renderer + Apache-2.0 visual encoder runner + 1-bit binary index (`~11KB/page`, 32× vs FP32) + fast Hamming MaxSim search (`29.1 ms` / 1,000 pages on CPU)
 - [x] **M2**: Focused patch-level similarity projection + zero-dependency local HTML5 Canvas red-gold heatmap workbench (`Heatmap / Split / Original`, thumbnail hits, `visgrep serve` / `--preview`)
 - [x] **M3 (Core & Tooling)**: Optional Rust PyO3/Rayon SIMD accelerator (`crates/visgrep-core`, **1.74 ms / 1K pages**, **13.37 ms / 10K pages**), 1-bit QAT distillation trainer (`training/train_colqwen35_qat.py`), HuggingFace Space demo app (`spaces/hf-demo/`), and README hero demo GIF
+- [x] **v0.3.0**: NaN/float16 heatmap stability guard (`colpali#434`), mixed PDF + PNG/JPG/JPEG/WebP indexing, `visgrep_crop_evidence` MCP tool, and `visgrep export-gallery` static zero-backend gallery export
 - [ ] **M3 (Cloud Weights)**: Publish distilled Apache-2.0 bilingual weights `zzq980308/colqwen35-nano-zh` (0.8B / 2B) and hosted HuggingFace Space live instance
 
 ---

@@ -40,10 +40,10 @@
 
 ## 🚀 快速开始
 
-> **当前状态（v0.2.0）**：默认模型已切换为已公开的 Apache-2.0 `Qwen/Qwen3.5-0.8B`，支持零参数开箱即跑；内置 1-bit 二值索引、纯 CPU 29 ms 汉明 MaxSim、零依赖暗黑红金热力图预览台与纯标准库 stdio MCP Server（`visgrep mcp`）。配套蒸馏小模型 `zzq980308/colqwen35-nano-zh-0.8b` 作为可选推荐模型将在后续发布。
+> **当前状态（v0.3.0）**：支持 **PDF + PNG/JPG/JPEG/WebP 混合多格式视觉索引**，默认使用已公开 Apache-2.0 `Qwen/Qwen3.5-0.8B` 零参数开箱即跑；新增 `colpali#434` 同款 NaN/float16 热力图数值防护、纯标准库 MCP 局部证据裁剪工具 `visgrep_crop_evidence`，以及零后端静态展厅导出命令 `visgrep export-gallery`（可直接部署至 GitHub Pages 或 HuggingFace Static Space）。配套蒸馏小模型 `zzq980308/colqwen35-nano-zh-0.8b` 作为可选推荐模型将在后续发布。
 
 ```bash
-# 通过 uvx 零安装直接运行（默认使用公开 Apache-2.0 模型 Qwen/Qwen3.5-0.8B）
+# 通过 uvx 零安装直接运行（同一目录混合索引 PDF 与 PNG/JPG/WebP 截图）
 uvx visgrep index ./reports
 
 # 检索扫描 PDF 并直接弹出浏览器红金热力图预览
@@ -51,6 +51,9 @@ uvx visgrep search ./reports "毛利率下滑柱状图" --preview
 
 # 检索扫描版中英双语合同并输出结构化 JSON 结果
 uvx visgrep search ./contracts "违约金赔付比例条款" --top-k 5 --json
+
+# 导出静态零后端 HTML + PNG 红金热力图展厅（可直接挂 GitHub Pages / HF Static Space）
+uvx visgrep export-gallery ./reports "毛利率下滑柱状图" -o ./gallery --top-k 6
 
 # 启动零依赖本地浏览器红金热力图交互预览台（支持 Heatmap / Split 分屏对比）
 uvx visgrep serve ./reports --port 8765
@@ -66,11 +69,12 @@ uvx visgrep info ./reports
 
 ## 🤖 MCP Server（AI 编程助手接入）
 
-`visgrep mcp <target>` 基于 **Python 纯标准库**实现轻量 JSON-RPC 2.0 `stdio` MCP Server（零新增重型依赖，模型按需懒加载），暴露 3 个工具：
+`visgrep mcp <target>` 基于 **Python 纯标准库**实现轻量 JSON-RPC 2.0 `stdio` MCP Server（零新增重型依赖，模型按需懒加载），暴露 4 个工具：
 
 - `visgrep_search` — 零 OCR 视觉检索，返回排序命中页与归一化热点区域边界框
 - `visgrep_info` — 查看索引模型、页数、二进制体积与 FP32 压缩比
-- `visgrep_render_page` — 将命中原页渲染为 base64 PNG 图片（`image/png`）供多模态 Agent 直接查看
+- `visgrep_render_page` — 将命中原页或已索引图片渲染为 base64 PNG 图片（`image/png`）供多模态 Agent 直接查看
+- `visgrep_crop_evidence` — 自动定位命中页高响应红金热力图包围盒，裁剪高清局部证据 PNG（可选附带全页热力图叠加图）落盘并返回路径与相对坐标，省下视觉 Token
 
 <details>
 <summary><b>Claude Code</b></summary>
@@ -183,6 +187,7 @@ maturin develop --release -m crates/visgrep-core/Cargo.toml
 - [x] **M1**：增量 PDF 页面渲染 + Apache-2.0 视觉编码器运行器 + 1-bit 二值索引（`~11KB/页`，32× 压缩）+ 快速汉明 MaxSim 检索（纯 CPU 1,000 页约 `29.1 ms`）
 - [x] **M2**：聚焦式 Patch 相似度投影 + 零依赖本地 HTML5 Canvas 暗黑红金热力图预览工作台（支持缩略图导航、`Heatmap / Split / Original` 分屏对比、`visgrep serve` / `--preview`）
 - [x] **M3（核心扩展与工具链）**：可选 Rust PyO3/Rayon SIMD 加速核（`crates/visgrep-core`，**1,000 页 1.74 ms / 10,000 页 13.37 ms**）、纯 Apache-2.0 1-bit QAT 蒸馏训练脚本（`training/train_colqwen35_qat.py`）、免费 HuggingFace Space 零安装体验页工程（`spaces/hf-demo/`）与 README 首屏 16 秒高清对比 GIF
+- [x] **v0.3.0**：对齐 `colpali#434` 的 NaN/float16 热力图数值防护、PDF + PNG/JPG/JPEG/WebP 混合索引、`visgrep_crop_evidence` MCP 证据裁剪工具与 `visgrep export-gallery` 静态零后端展厅导出
 - [ ] **M3（云端蒸馏与托管）**：在 Colab 上完成纯 Apache-2.0 中英双语小模型 `zzq980308/colqwen35-nano-zh`（0.8B / 2B）蒸馏发布与在线 HF Space 托管上线
 
 ---
